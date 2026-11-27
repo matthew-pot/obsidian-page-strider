@@ -603,20 +603,37 @@ export const StriderView = class extends ItemView {
     if (window.getSelection()?.toString()) return;
     void this.enterEdit(f, e);
   }
+  /**
+   * Line in the file of a rendered task checkbox, or null if it cannot be determined safely.
+   * Rendered list items number their lines relative to their own list, not to the note, so the
+   * checkbox's position among the note's rendered tasks is matched with the tasks in Obsidian's
+   * metadata cache, whose positions are lines in the file.
+   */
+  taskLineOf(f, cb) {
+    const items = this.app.metadataCache.getFileCache(f.file)?.listItems ?? [];
+    const tasks = items.filter((it) => it.task !== undefined);
+    const boxes = Array.from(f.body.querySelectorAll("input.task-list-item-checkbox")).filter((el) => !el.closest(".internal-embed, .ps-frontmatter"));
+    const i = boxes.indexOf(cb);
+    if (i < 0) return null;
+    // A large note that is only partly rendered shows its first tasks; otherwise the counts must match.
+    const truncated = !!f.body.querySelector(".ps-more");
+    if (truncated ? boxes.length > tasks.length : boxes.length !== tasks.length) return null;
+    return tasks[i].position.start.line;
+  }
   async toggleTask(f, cb, e) {
-    const li = cb.closest("li[data-line]");
-    if (!li) {
+    const line = this.taskLineOf(f, cb);
+    if (line === null) {
       await this.enterEdit(f, e);
       return;
     }
-    const line = parseInt(li.dataset.line, 10) + f.fmLines;
+    const taskRe = /^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[)(.)\]/;
     let changed = false;
     await this.app.vault.process(f.file, (data) => {
       const eol = data.includes("\r\n") ? "\r\n" : "\n";
       const lines = data.split(/\r?\n/);
       const L = lines[line];
-      if (L != null && /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[.\]/.test(L)) {
-        lines[line] = L.replace(/\[(.)\]/, (_m, c) => c === " " ? "[x]" : "[ ]");
+      if (L != null && taskRe.test(L)) {
+        lines[line] = L.replace(taskRe, (_m, head, c) => head + (c === " " ? "x" : " ") + "]");
         changed = true;
         return lines.join(eol);
       }
