@@ -9,6 +9,12 @@ import { t } from "./i18n";
 
 const RECENT_CREATE_TTL_MS = 5e3;
 export default class PageStrider extends Plugin {
+  /**
+   * The plugin's own settings. Declared here so that it does not refer to Plugin.settings,
+   * which only exists from Obsidian 1.13.0.
+   * @type {typeof DEFAULT_SETTINGS}
+   */
+  settings = { ...DEFAULT_SETTINGS };
   async onload() {
     this.entries = [];
     this.editorMode = "unknown";
