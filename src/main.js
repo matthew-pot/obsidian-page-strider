@@ -1,0 +1,399 @@
+import { MarkdownView, Notice, Plugin, TFile, TFolder, WorkspaceLeaf, apiVersion } from "obsidian";
+import { around } from "monkey-around";
+import { liveEditors, diagnoseEmbeddedEditor } from "./editor";
+import { VIEW_TYPE, StriderView } from "./view";
+import { OrderProvider } from "./order";
+import { DEFAULT_SETTINGS, StriderSettingTab } from "./settings";
+import { runSelfTest } from "./selftest";
+import { t } from "./i18n";
+
+const RECENT_CREATE_TTL_MS = 5e3;
+export default class PageStrider extends Plugin {
+  async onload() {
+    this.entries = [];
+    this.editorMode = "unknown";
+    this.lastOrderMethod = "unknown";
+    this.testing = false;
+    this.layoutReady = false;
+    await this.loadSettings();
+    this.orderProvider = new OrderProvider(this.app);
+    this.registerView(VIEW_TYPE, (leaf) => new StriderView(leaf, this));
+    this.registerHoverLinkSource?.(VIEW_TYPE, { display: "Page Strider", defaultMod: true });
+    this.addSettingTab(new StriderSettingTab(this.app, this));
+    this.statusEl = this.addStatusBarItem();
+    this.statusEl.addClass("ps-status");
+    this.updateStatusBar();
+    this.normalLeaves = /* @__PURE__ */ new WeakMap();
+    this.convertingLeaves = /* @__PURE__ */ new WeakSet();
+    this.recentlyCreated = /* @__PURE__ */ new Map();
+    this.patchLeafOpenFile();
+    this.addRibbonIcon("scroll-text", t("toggleView"), () => void this.toggleCurrent());
+    this.addCommand({
+      id: "toggle",
+      name: t("toggleView"),
+      checkCallback: (checking) => {
+        const leaf = this.getTargetMainLeaf();
+        const ok = !!(leaf && (leaf.view instanceof StriderView || this.getMarkdownLeafFile(leaf)?.extension === "md"));
+        if (ok && !checking) void this.toggleCurrent();
+        return ok;
+      }
+    });
+    this.addCommand({
+      id: "open-from-current",
+      name: t("openFromCurrent"),
+      checkCallback: (checking) => {
+        const file = this.getCurrentTargetFile();
+        if (!file || file.extension !== "md") return false;
+        if (!checking) void this.openView(file);
+        return true;
+      }
+    });
+    this.addCommand({
+      id: "next-note",
+      name: t("nextNote"),
+      checkCallback: (checking) => this.withActiveView(checking, (v) => void v.moveBy(1))
+    });
+    this.addCommand({
+      id: "prev-note",
+      name: t("prevNote"),
+      checkCallback: (checking) => this.withActiveView(checking, (v) => void v.moveBy(-1))
+    });
+    this.addCommand({
+      id: "open-current-in-tab",
+      name: t("openCurrentInTab"),
+      checkCallback: (checking) => this.withActiveView(checking, (v) => {
+        if (v.current) void v.openInTab(v.current, "tab");
+      })
+    });
+    this.addCommand({ id: "self-test", name: t("runSelfTest"), callback: () => void this.runSelfTest() });
+    this.addCommand({ id: "copy-report", name: t("copyReport"), callback: () => void this.copyReport() });
+    this.registerEvent(
+      this.app.workspace.on("file-menu", (menu, file) => {
+        if (file instanceof TFolder) {
+          const first = this.orderProvider.notes({ parent: file }, false)[0];
+          if (!first) return;
+          menu.addItem((i) => i.setTitle(t("menuOpenFolder")).setIcon("scroll-text").onClick(() => void this.openView(first)));
+        } else if (file instanceof TFile && file.extension === "md") {
+          menu.addItem((i) => i.setTitle(t("menuOpenFromNote")).setIcon("scroll-text").onClick(() => void this.openView(file)));
+        }
+      })
+    );
+    this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => {
+      this.updateStatusBar();
+      this.checkSortOrder();
+      if (this.layoutReady && leaf) this.maybeConvertLeaf(leaf);
+    }));
+    this.registerEvent(this.app.workspace.on("layout-change", () => {
+      this.patchLeafOpenFile();
+      this.patchExplorer();
+      if (this.layoutReady) this.convertAllMarkdownLeaves();
+    }));
+    this.app.workspace.onLayoutReady(() => {
+      this.layoutReady = true;
+      this.patchLeafOpenFile();
+      this.registerEvent(this.app.vault.on("create", (f) => {
+        if (f instanceof TFile && !this.testing) {
+          const now = Date.now();
+          this.recentlyCreated.set(f, now);
+          for (const [k, ts] of this.recentlyCreated) {
+            if (now - ts > RECENT_CREATE_TTL_MS) this.recentlyCreated.delete(k);
+          }
+        }
+      }));
+      this.registerEvent(this.app.workspace.on("file-open", () => {
+        this.convertAllMarkdownLeaves();
+      }));
+      this.convertAllMarkdownLeaves();
+      this.patchExplorer();
+      const d = diagnoseEmbeddedEditor(this.app);
+      if (d.ok) {
+        this.editorMode = "embedded";
+        this.log("INFO", "Self-check: embedded editor available");
+      } else {
+        this.editorMode = "fallback";
+        this.log("FAIL", `Self-check: embedded editor unavailable (${d.error}); editing will use the plain-text editor`);
+      }
+      this.lastSortOrder = this.orderProvider.readSortOrder();
+    });
+    this.log("INFO", `Loaded Page Strider ${this.manifest.version}, Obsidian apiVersion=${apiVersion}`);
+  }
+  onunload() {
+    this.leafUnpatch?.();
+    this.leafUnpatch = null;
+    this.explorerUnpatch?.();
+    this.explorerUnpatch = null;
+    for (const ed of [...liveEditors]) ed.destroy?.() ?? ed.unload?.();
+    this.recentlyCreated?.clear();
+  }
+  runSelfTest() {
+    return runSelfTest(this);
+  }
+  async loadSettings() {
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+  }
+  async saveSettings() {
+    await this.saveData(this.settings);
+  }
+  /** Open continuous views, looked up from the workspace instead of being stored on the plugin. */
+  getViews() {
+    return this.app.workspace.getLeavesOfType(VIEW_TYPE).map((l) => l.view).filter((v) => v instanceof StriderView);
+  }
+  refreshViews() {
+    for (const v of this.getViews()) void v.refresh();
+  }
+  withActiveView(checking, fn) {
+    const v = this.app.workspace.getActiveViewOfType(StriderView);
+    if (!v) return false;
+    if (!checking) fn(v);
+    return true;
+  }
+  isMainAreaLeaf(leaf) {
+    if (!leaf) return false;
+    if (typeof leaf.getRoot !== "function") return true;
+    const root = leaf.getRoot();
+    if (!root) return false;
+    if (root === this.app.workspace.leftSplit || root === this.app.workspace.rightSplit) return false;
+    return root === this.app.workspace.rootSplit || (this.app.workspace.floatingSplit != null && root === this.app.workspace.floatingSplit);
+  }
+  isRecentlyCreated(file) {
+    if (this.testing) return false;
+    const t = this.recentlyCreated.get(file);
+    if (!t) return false;
+    if (Date.now() - t < RECENT_CREATE_TTL_MS) return true;
+    this.recentlyCreated.delete(file);
+    return false;
+  }
+  getMarkdownLeafFile(leaf) {
+    if (!leaf || leaf.isDeferred) return null;
+    const viewType = leaf.view?.getViewType?.() ?? leaf.getViewState?.()?.type;
+    if (viewType !== "markdown") return null;
+    if (leaf.view?.file instanceof TFile) return leaf.view.file;
+    const path = leaf.getViewState?.()?.state?.file;
+    if (typeof path === "string") {
+      const af = this.app.vault.getAbstractFileByPath(path);
+      if (af instanceof TFile) return af;
+    }
+    return null;
+  }
+  getMainLeaves() {
+    const out = [];
+    const seen = /* @__PURE__ */ new Set();
+    const add = (leaf) => {
+      if (!leaf || seen.has(leaf)) return;
+      seen.add(leaf);
+      if (this.isMainAreaLeaf(leaf)) out.push(leaf);
+    };
+    if (typeof this.app.workspace.iterateAllLeaves === "function") {
+      this.app.workspace.iterateAllLeaves(add);
+    } else {
+      for (const l of this.app.workspace.getLeavesOfType?.("markdown") ?? []) add(l);
+      for (const v of this.getViews()) add(v.leaf);
+      const mv = this.app.workspace.getActiveViewOfType?.(MarkdownView);
+      if (mv?.leaf) add(mv.leaf);
+    }
+    return out;
+  }
+  getTargetMainLeaf() {
+    const ws = this.app.workspace;
+    const active = ws.getActiveViewOfType(StriderView)?.leaf ?? ws.getActiveViewOfType(MarkdownView)?.leaf ?? null;
+    if (this.isMainAreaLeaf(active)) return active;
+    const recent = this.app.workspace.getMostRecentLeaf?.(this.app.workspace.rootSplit);
+    if (this.isMainAreaLeaf(recent)) return recent;
+    return this.getMainLeaves()[0] ?? null;
+  }
+  getCurrentTargetFile() {
+    const sv = this.app.workspace.getActiveViewOfType(StriderView);
+    if (sv?.current?.file) return sv.current.file;
+    const activeFile = this.app.workspace.getActiveFile?.();
+    if (activeFile instanceof TFile) return activeFile;
+    const leaf = this.getTargetMainLeaf();
+    if (leaf?.view instanceof StriderView) return leaf.view.current?.file ?? null;
+    return this.getMarkdownLeafFile(leaf);
+  }
+  shouldOpenInStrider(leaf, file, openState) {
+    if (!this.settings?.autoOpen || this.testing) return false;
+    if (!(file instanceof TFile) || file.extension !== "md") return false;
+    if (!this.isMainAreaLeaf(leaf)) return false;
+    const normalFile = this.normalLeaves.get(leaf);
+    if (normalFile) {
+      if (normalFile === file) return false;
+      this.normalLeaves.delete(leaf);
+    }
+    if (this.isRecentlyCreated(file)) {
+      this.normalLeaves.set(leaf, file);
+      return false;
+    }
+    const rawSub = openState?.eState?.subpath;
+    if ((typeof rawSub === "string" && rawSub.startsWith("#^")) || openState?.eState?.match) {
+      this.normalLeaves.set(leaf, file);
+      return false;
+    }
+    return true;
+  }
+  /** Wraps WorkspaceLeaf.openFile so notes open directly in continuous view. */
+  patchLeafOpenFile() {
+    if (this.leafUnpatch) return;
+    const sampleLeaf = this.app.workspace.getMostRecentLeaf() ?? this.orderProvider?.explorerLeaf?.() ?? this.getMainLeaves()[0] ?? null;
+    const proto = WorkspaceLeaf?.prototype ?? (sampleLeaf ? Object.getPrototypeOf(sampleLeaf) : null);
+    if (!proto || typeof proto.openFile !== "function") return;
+    const shouldOpen = (leaf, file, openState) => this.shouldOpenInStrider(leaf, file, openState);
+    this.leafUnpatch = around(proto, {
+      openFile: (old) => async function(file, openState) {
+        if (shouldOpen(this, file, openState)) {
+          const active = openState?.active ?? true;
+          const rawSub = openState?.eState?.subpath;
+          const subpath = typeof rawSub === "string" ? rawSub : void 0;
+          await this.setViewState(
+            { type: VIEW_TYPE, active, state: { file: file.path, offset: 0, subpath } },
+            openState?.eState
+          );
+          return;
+        }
+        return old.call(this, file, openState);
+      }
+    });
+  }
+  /** Converts Markdown tabs (at startup, on enable, after history navigation) to continuous view. */
+  convertAllMarkdownLeaves() {
+    if (!this.settings?.autoOpen || this.testing) return;
+    for (const leaf of this.getMainLeaves()) {
+      this.maybeConvertLeaf(leaf);
+    }
+  }
+  maybeConvertLeaf(leaf) {
+    if (!this.settings?.autoOpen || this.testing) return;
+    if (!this.isMainAreaLeaf(leaf) || leaf.isDeferred) return;
+    if (this.convertingLeaves.has(leaf)) return;
+    const file = this.getMarkdownLeafFile(leaf);
+    if (!file || file.extension !== "md") return;
+    const normalFile = this.normalLeaves.get(leaf);
+    if (normalFile) {
+      if (normalFile === file) return;
+      this.normalLeaves.delete(leaf);
+    }
+    if (this.isRecentlyCreated(file)) {
+      this.normalLeaves.set(leaf, file);
+      return;
+    }
+    const vs = leaf.getViewState?.()?.state;
+    if (typeof vs?.subpath === "string" && vs.subpath.startsWith("#^")) {
+      this.normalLeaves.set(leaf, file);
+      return;
+    }
+    const isActive = this.app.workspace.getActiveViewOfType(MarkdownView)?.leaf === leaf;
+    const subpath = typeof vs?.subpath === "string" ? vs.subpath : void 0;
+    this.convertingLeaves.add(leaf);
+    window.setTimeout(() => void (async () => {
+      try {
+        if (!this.settings?.autoOpen || this.testing) return;
+        if (this.normalLeaves.get(leaf) === file) return;
+        const curType = leaf.view?.getViewType?.() ?? leaf.getViewState?.()?.type;
+        if (curType !== "markdown") return;
+        await leaf.setViewState({
+          type: VIEW_TYPE,
+          active: isActive,
+          state: { file: file.path, offset: 0, subpath }
+        });
+      } finally {
+        this.convertingLeaves.delete(leaf);
+      }
+    })(), 0);
+  }
+  /** Toggles the current tab between continuous and normal view. */
+  async toggleCurrent(view = null) {
+    let sv = view ?? this.app.workspace.getActiveViewOfType(StriderView);
+    if (!sv) {
+      const target = this.getTargetMainLeaf();
+      if (target?.view instanceof StriderView) sv = target.view;
+    }
+    if (sv) {
+      const file2 = sv.current?.file;
+      await sv.exitEdit("switch to normal view");
+      const leaf = sv.leaf;
+      if (file2) {
+        this.normalLeaves.set(leaf, file2);
+        await leaf.openFile(file2);
+      }
+      return;
+    }
+    let leaf = this.app.workspace.getActiveViewOfType(MarkdownView)?.leaf ?? null;
+    if (!leaf) {
+      const target = this.getTargetMainLeaf();
+      if (target && this.getMarkdownLeafFile(target)) leaf = target;
+    }
+    const file = this.getMarkdownLeafFile(leaf);
+    if (!leaf || !file || file.extension !== "md") {
+      new Notice(t("noticeOpenNoteFirst"));
+      return;
+    }
+    this.normalLeaves.delete(leaf);
+    await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { file: file.path, offset: 0 } });
+  }
+  async openView(file, extraState = {}) {
+    const leaf = this.app.workspace.getLeaf("tab");
+    await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { file: file.path, offset: 0, ...extraState } });
+    await this.app.workspace.revealLeaf(leaf);
+    return leaf;
+  }
+  // Rebuild when the file explorer's sort order changes.
+  patchExplorer() {
+    const view = this.orderProvider.explorerView();
+    if (!view || typeof view.requestSort !== "function") return;
+    if (this.patchedView === view) return;
+    this.explorerUnpatch?.();
+    this.patchedView = view;
+    const onSort = () => window.setTimeout(() => this.checkSortOrder(true), 50);
+    this.explorerUnpatch = around(view, {
+      requestSort: (old) => function(...args) {
+        const r = old.apply(this, args);
+        onSort();
+        return r;
+      }
+    });
+  }
+  checkSortOrder(force = false) {
+    const so = this.orderProvider.readSortOrder();
+    if (force || so !== this.lastSortOrder) {
+      this.lastSortOrder = so;
+      for (const v of this.getViews()) v.scheduleReorder();
+    }
+  }
+  updateStatusBar(view) {
+    if (!this.statusEl) return;
+    const v = view ?? this.app.workspace.getActiveViewOfType(StriderView);
+    if (!v || !v.current) {
+      this.statusEl.setText("");
+      this.statusEl.toggle(false);
+      return;
+    }
+    const i = v.order.indexOf(v.current.file);
+    this.statusEl.toggle(true);
+    this.statusEl.setText(t("statusBar", v.current.file.basename, i + 1, v.order.length));
+    this.statusEl.setAttr("title", t("statusBarTitle", this.lastOrderMethod));
+  }
+  log(level, msg) {
+    const time = (/* @__PURE__ */ new Date()).toLocaleTimeString();
+    this.entries.push({ level, msg, time });
+    if (this.entries.length > 500) this.entries.shift();
+    // Entries go to the diagnostic report; only failures are written to the console.
+    if (level === "FAIL") console.error(`[Page Strider] ${msg}`);
+  }
+  reportText(fromIndex = 0) {
+    const head = [
+      `Page Strider ${this.manifest.version} / apiVersion ${apiVersion}`,
+      `Editor: ${this.editorMode === "embedded" ? "embedded" : this.editorMode === "fallback" ? "plain-text fallback" : "unknown"}`,
+      `Order: ${this.lastOrderMethod} (sort setting=${this.orderProvider.readSortOrder() ?? "unreadable"})`,
+      `Settings: ${JSON.stringify(this.settings)}`
+    ];
+    const lines = this.entries.slice(fromIndex).map((e) => `${e.time} [${e.level}] ${e.msg}`);
+    return [...head, "", ...lines].join("\n");
+  }
+  async copyReport(fromIndex = 0) {
+    try {
+      await navigator.clipboard.writeText(this.reportText(fromIndex));
+      new Notice(t("noticeReportCopied"));
+    } catch {
+      new Notice(t("noticeReportCopyFailed"));
+    }
+  }
+}
