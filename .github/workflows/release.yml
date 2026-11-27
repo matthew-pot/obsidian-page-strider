@@ -1,9 +1,25 @@
 name: Release
 
+# Builds the plugin and attaches main.js, manifest.json and styles.css to the release for the tag.
+# Works both when a tag is pushed (creates a draft release) and when a release is published
+# from the GitHub web UI (uploads the files to that release). Re-running is safe.
 on:
   push:
     tags:
       - "*"
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and upload to (for example 1.0.0)"
+        required: true
+
+# A release published from the web UI also creates its tag, so two runs can start for one tag.
+# Run them one after another; the second only re-uploads the same files.
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -11,7 +27,20 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Resolve tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "name=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event_name }}" = "release" ]; then
+            echo "name=${{ github.event.release.tag_name }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.name }}
 
       - uses: actions/setup-node@v4
         with:
@@ -23,9 +52,21 @@ jobs:
           npm run lint
           npm run build
 
-      - name: Create draft release
+      - name: Check that the tag matches manifest.json
+        run: |
+          version=$(node -p "require('./manifest.json').version")
+          if [ "$version" != "${{ steps.tag.outputs.name }}" ]; then
+            echo "manifest.json version ($version) does not match the tag (${{ steps.tag.outputs.name }})"
+            exit 1
+          fi
+
+      - name: Create or update release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          tag="${GITHUB_REF#refs/tags/}"
-          gh release create "$tag" --title="$tag" --draft main.js manifest.json styles.css
+          tag="${{ steps.tag.outputs.name }}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" main.js manifest.json styles.css --clobber
+          else
+            gh release create "$tag" --title="$tag" --draft main.js manifest.json styles.css
+          fi
