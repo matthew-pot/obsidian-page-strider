@@ -1,0 +1,107 @@
+# Page Strider
+
+Read a folder of notes as one continuous page. As you scroll, Page Strider loads the notes before and after the current one in the order shown in the file explorer. Click any note to edit it in place, without leaving the page.
+
+It suits notes whose order means something: daily notes, meeting notes, chapters of a draft.
+
+## Features
+
+- **Continuous reading.** Neighboring notes load as you approach the top or bottom of the page, and distant notes are unrendered to keep memory use low.
+- **File explorer order.** The reading order follows the file explorer's sort setting (name, modified time or created time, ascending or descending). Change the sort, and the page rebuilds around the note you are reading.
+- **Edit in place.** Click a note's text to edit just that note with Obsidian's own editor, including Live Preview, link suggestions and editor commands. Press `Esc` or click outside the note to return to reading. Changes are saved automatically.
+- **Safe editing.** If the note you are editing changes on disk (for example, through sync), you choose which version to keep. If a save fails, your text stays in the editor.
+- **Checkboxes and links work while reading.** Task checkboxes toggle directly, and internal links open as usual.
+
+## How it behaves by default
+
+With the default settings, notes you open from the file explorer, search, quick switcher or links open in continuous view. To use the normal single-note view for a tab, click the page icon at the top right of the tab or the scroll icon in the ribbon. Opening another note in that tab returns it to continuous view.
+
+Newly created notes open in the normal view so you can type the title right away. To open notes in the normal view by default, turn off **Open notes in continuous view** in the plugin settings.
+
+## Installation
+
+### From Community plugins
+
+1. Open **Settings → Community plugins** and select **Browse**.
+2. Search for "Page Strider", then select **Install** and **Enable**.
+
+### Manually
+
+1. Download `main.js`, `manifest.json` and `styles.css` from the latest release on this repository's Releases page.
+2. Copy them into `<your vault>/.obsidian/plugins/page-strider/`.
+3. Reload Obsidian and enable **Page Strider** in **Settings → Community plugins**.
+
+## Usage
+
+| Action | What it does |
+| --- | --- |
+| Scroll | Loads the previous and next notes in file explorer order |
+| Click a note's text | Edits that note in place |
+| `Esc`, or click outside the note | Returns to reading |
+| Click a note's title | Opens the note in a normal tab |
+| Right-click a folder → **Open folder in continuous view** | Starts from the first note in the folder |
+| Right-click a note → **Open continuous view from this note** | Starts from that note in a new tab |
+
+### Commands
+
+None of the commands have default hotkeys. You can assign them in **Settings → Hotkeys**.
+
+- **Toggle continuous and normal view**
+- **Open continuous view from this note in a new tab**
+- **Go to next note** / **Go to previous note**
+- **Open current note in a normal tab**
+- **Run self-test**
+- **Copy diagnostic report**
+
+### Settings
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| Open notes in continuous view | On | Open notes in continuous view automatically |
+| Reading range | Stop at the end of the folder | Or continue into the next folder |
+| Preload distance | 1 screen | How early the next note is loaded |
+| Notes kept rendered | 3 | Notes farther away than this are unrendered to save memory |
+| Show note titles | On | Show each note's title above it |
+| Show frontmatter | Off | Show each note's frontmatter as YAML |
+| Stop editing when the note scrolls away | On | Save and return to reading when the edited note scrolls far off screen |
+| Large note threshold | 50,000 characters | Longer notes show only their beginning, with a button to show the rest |
+
+The interface is in English, or in Japanese when Obsidian's language is set to Japanese.
+
+## Compatibility and limitations
+
+- **Desktop only.** Page Strider has not been tested on mobile.
+- **Private APIs.** Obsidian has no public API for three things Page Strider needs, so it relies on internal APIs for them:
+  - reading the file explorer's sort order
+  - creating the embedded editor used for editing in place
+  - changing how notes open, so that they open in continuous view
+
+  An Obsidian update could break any of these. If the embedded editor cannot be created, Page Strider switches to a plain-text editor, and reading keeps working. After updating Obsidian, you can run **Run self-test** to check that everything still works.
+- **Custom sorting plugins.** Plugins that keep their own manual order, such as Custom File Explorer sorting, are not supported. Page Strider follows Obsidian's built-in sort settings.
+- **Vim mode.** With Vim key bindings turned on, `Esc` is left to Vim. Click outside the note to stop editing.
+- **Not yet tested:** Japanese and other IME input while editing, and macOS and Windows separately.
+
+## Self-test
+
+**Run self-test** creates a temporary folder with 30 test notes, then checks scrolling, editing, saving, checkboxes, renaming and deleting inside that folder only. It copies a report to the clipboard and moves the test folder to the trash, following your **Deleted files** setting.
+
+## Privacy
+
+Page Strider makes no network requests and collects no telemetry. It reads and writes only notes in your vault: the notes you view or edit, and the temporary folder used by the self-test.
+
+## Building from source
+
+```sh
+npm install
+npm run build   # production build to main.js
+npm run dev     # rebuild on change
+npm run lint    # lint with eslint-plugin-obsidianmd
+```
+
+The source is in `src/`. The release build bundles everything into `main.js`.
+
+## License
+
+[MIT](LICENSE) © 2026 Matthew
+
+Page Strider includes [monkey-around](https://github.com/pjeby/monkey-around) (ISC). Its in-place editor uses a technique adapted from [Embeddable CM Markdown Editor](https://gist.github.com/Fevol/caa478ce303e69eabede7b12b2323838) by Fevol and mgmeyers (MIT). For details, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

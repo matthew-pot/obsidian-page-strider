@@ -1,0 +1,58 @@
+/* Page Strider */
+.ps-view.view-content {
+  overflow-y: auto;
+  overflow-anchor: none; /* scroll position is corrected by the plugin */
+  padding: 0 var(--file-margins, 32px);
+}
+.ps-frames,
+.ps-marker,
+.ps-empty {
+  max-width: var(--file-line-width, 700px);
+  margin-left: auto;
+  margin-right: auto;
+}
+.ps-frames { padding-bottom: 4px; }
+.ps-view > .ps-marker-top { padding-top: 20px; }
+.ps-view > .ps-marker-bottom { margin-bottom: 40vh; }
+.ps-frame {
+  border-bottom: 1px solid var(--background-modifier-border);
+  padding: 20px 0 28px;
+}
+.ps-frame.ps-placeholder { height: var(--ps-placeholder-height, auto); }
+.ps-frame-header { margin-bottom: 8px; }
+.ps-frame-title { cursor: pointer; }
+.ps-frame-title:hover { text-decoration: underline; text-decoration-color: var(--text-faint); }
+.ps-frame-folder {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+.ps-frame-body { cursor: text; min-height: 1.5em; }
+.ps-frame.ps-is-editing .ps-frame-body {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 8px;
+  border-radius: var(--radius-s, 4px);
+}
+.ps-empty-note, .ps-marker, .ps-empty { color: var(--text-faint); }
+.ps-marker {
+  text-align: center;
+  font-size: var(--font-ui-small);
+  padding: 16px 0;
+}
+.ps-more { margin-top: 12px; }
+.ps-error { color: var(--text-error); }
+.ps-frontmatter { margin-bottom: 12px; opacity: 0.8; }
+.ps-hidden { display: none !important; }
+.ps-fallback-editor {
+  width: 100%;
+  min-height: 6em;
+  resize: none;
+  font-family: var(--font-monospace);
+  font-size: var(--font-text-size);
+  line-height: var(--line-height-normal);
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  field-sizing: content; /* grow with the text */
+}
