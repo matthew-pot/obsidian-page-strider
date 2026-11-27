@@ -89,6 +89,8 @@ The interface is in English, or in Japanese when Obsidian's language is set to J
 
 Page Strider makes no network requests and collects no telemetry. It reads and writes only notes in your vault: the notes you view or edit, and the temporary folder used by the self-test.
 
+**Run self-test** and **Copy diagnostic report** write a plain-text report to the clipboard so you can share it. The report contains the plugin and Obsidian versions, the plugin's settings and its own log. Page Strider never reads the clipboard.
+
 ## Building from source
 
 ```sh
