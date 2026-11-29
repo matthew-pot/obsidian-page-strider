@@ -1,21 +1,44 @@
-import { MarkdownView, Notice, Plugin, TFile, TFolder, WorkspaceLeaf, apiVersion } from "obsidian";
+import { FileView, MarkdownView, Notice, OpenViewState, Plugin, TFile, TFolder, WorkspaceLeaf, apiVersion } from "obsidian";
 import { around } from "monkey-around";
 import { liveEditors, diagnoseEmbeddedEditor } from "./editor";
-import { VIEW_TYPE, StriderView } from "./view";
+import { VIEW_TYPE, StriderState, StriderView } from "./view";
 import { OrderProvider } from "./order";
-import { DEFAULT_SETTINGS, StriderSettingTab } from "./settings";
+import { DEFAULT_SETTINGS, StriderSettingTab, StriderSettings, mergeSettings } from "./settings";
 import { runSelfTest } from "./selftest";
 import { t } from "./i18n";
+import { FileExplorerView, floatingSplit } from "./internals";
+
+export type LogLevel = "INFO" | "PASS" | "FAIL";
+export interface LogEntry {
+  level: LogLevel;
+  msg: string;
+  time: string;
+}
 
 const RECENT_CREATE_TTL_MS = 5e3;
 export default class PageStrider extends Plugin {
   /**
    * The plugin's own settings. Declared here so that it does not refer to Plugin.settings,
    * which only exists from Obsidian 1.13.0.
-   * @type {typeof DEFAULT_SETTINGS}
    */
-  settings = { ...DEFAULT_SETTINGS };
-  async onload() {
+  override settings: StriderSettings = { ...DEFAULT_SETTINGS };
+  entries: LogEntry[] = [];
+  editorMode: "unknown" | "embedded" | "fallback" = "unknown";
+  lastOrderMethod = "unknown";
+  lastExitReason: string | null = null;
+  testing = false;
+  layoutReady = false;
+  declare orderProvider: OrderProvider;
+  statusEl: HTMLElement | null = null;
+  normalLeaves = new WeakMap<WorkspaceLeaf, TFile>();
+  convertingLeaves = new WeakSet<WorkspaceLeaf>();
+  recentlyCreated = new Map<TFile, number>();
+  leafUnpatch: (() => void) | null = null;
+  explorerUnpatch: (() => void) | null = null;
+  patchedView: FileExplorerView | null = null;
+  lastSortOrder: string | null = null;
+
+  override async onload(): Promise<void> {
     this.entries = [];
     this.editorMode = "unknown";
     this.lastOrderMethod = "unknown";
@@ -24,20 +47,20 @@ export default class PageStrider extends Plugin {
     await this.loadSettings();
     this.orderProvider = new OrderProvider(this.app);
     this.registerView(VIEW_TYPE, (leaf) => new StriderView(leaf, this));
-    this.registerHoverLinkSource?.(VIEW_TYPE, { display: "Page Strider", defaultMod: true });
+    this.registerHoverLinkSource(VIEW_TYPE, { display: "Page Strider", defaultMod: true });
     this.addSettingTab(new StriderSettingTab(this.app, this));
     this.statusEl = this.addStatusBarItem();
     this.statusEl.addClass("ps-status");
     this.updateStatusBar();
-    this.normalLeaves = /* @__PURE__ */ new WeakMap();
-    this.convertingLeaves = /* @__PURE__ */ new WeakSet();
-    this.recentlyCreated = /* @__PURE__ */ new Map();
+    this.normalLeaves = new WeakMap();
+    this.convertingLeaves = new WeakSet();
+    this.recentlyCreated = new Map();
     this.patchLeafOpenFile();
     this.addRibbonIcon("scroll-text", t("toggleView"), () => void this.toggleCurrent());
     this.addCommand({
       id: "toggle",
       name: t("toggleView"),
-      checkCallback: (checking) => {
+      checkCallback: (checking: boolean) => {
         const leaf = this.getTargetMainLeaf();
         const ok = !!(leaf && (leaf.view instanceof StriderView || this.getMarkdownLeafFile(leaf)?.extension === "md"));
         if (ok && !checking) void this.toggleCurrent();
@@ -47,7 +70,7 @@ export default class PageStrider extends Plugin {
     this.addCommand({
       id: "open-from-current",
       name: t("openFromCurrent"),
-      checkCallback: (checking) => {
+      checkCallback: (checking: boolean) => {
         const file = this.getCurrentTargetFile();
         if (!file || file.extension !== "md") return false;
         if (!checking) void this.openView(file);
@@ -57,17 +80,17 @@ export default class PageStrider extends Plugin {
     this.addCommand({
       id: "next-note",
       name: t("nextNote"),
-      checkCallback: (checking) => this.withActiveView(checking, (v) => void v.moveBy(1))
+      checkCallback: (checking: boolean) => this.withActiveView(checking, (v) => void v.moveBy(1))
     });
     this.addCommand({
       id: "prev-note",
       name: t("prevNote"),
-      checkCallback: (checking) => this.withActiveView(checking, (v) => void v.moveBy(-1))
+      checkCallback: (checking: boolean) => this.withActiveView(checking, (v) => void v.moveBy(-1))
     });
     this.addCommand({
       id: "open-current-in-tab",
       name: t("openCurrentInTab"),
-      checkCallback: (checking) => this.withActiveView(checking, (v) => {
+      checkCallback: (checking: boolean) => this.withActiveView(checking, (v) => {
         if (v.current) void v.openInTab(v.current, "tab");
       })
     });
@@ -123,45 +146,45 @@ export default class PageStrider extends Plugin {
     });
     this.log("INFO", `Loaded Page Strider ${this.manifest.version}, Obsidian apiVersion=${apiVersion}`);
   }
-  onunload() {
+  override onunload(): void {
     this.leafUnpatch?.();
     this.leafUnpatch = null;
     this.explorerUnpatch?.();
     this.explorerUnpatch = null;
-    for (const ed of [...liveEditors]) ed.destroy?.() ?? ed.unload?.();
-    this.recentlyCreated?.clear();
+    for (const ed of [...liveEditors]) ed.destroy();
+    this.recentlyCreated.clear();
   }
-  runSelfTest() {
+  runSelfTest(): Promise<void> {
     return runSelfTest(this);
   }
-  async loadSettings() {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+  async loadSettings(): Promise<void> {
+    this.settings = mergeSettings(await this.loadData());
   }
-  async saveSettings() {
+  async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
   }
   /** Open continuous views, looked up from the workspace instead of being stored on the plugin. */
-  getViews() {
-    return this.app.workspace.getLeavesOfType(VIEW_TYPE).map((l) => l.view).filter((v) => v instanceof StriderView);
+  getViews(): StriderView[] {
+    return this.app.workspace.getLeavesOfType(VIEW_TYPE).map((l) => l.view).filter((v): v is StriderView => v instanceof StriderView);
   }
-  refreshViews() {
+  refreshViews(): void {
     for (const v of this.getViews()) void v.refresh();
   }
-  withActiveView(checking, fn) {
+  withActiveView(checking: boolean, fn: (v: StriderView) => void): boolean {
     const v = this.app.workspace.getActiveViewOfType(StriderView);
     if (!v) return false;
     if (!checking) fn(v);
     return true;
   }
-  isMainAreaLeaf(leaf) {
+  isMainAreaLeaf(leaf: WorkspaceLeaf | null | undefined): leaf is WorkspaceLeaf {
     if (!leaf) return false;
-    if (typeof leaf.getRoot !== "function") return true;
-    const root = leaf.getRoot();
+    const root = leaf.getRoot() as unknown;
     if (!root) return false;
     if (root === this.app.workspace.leftSplit || root === this.app.workspace.rightSplit) return false;
-    return root === this.app.workspace.rootSplit || (this.app.workspace.floatingSplit != null && root === this.app.workspace.floatingSplit);
+    const floating = floatingSplit(this.app);
+    return root === this.app.workspace.rootSplit || (floating != null && root === floating);
   }
-  isRecentlyCreated(file) {
+  isRecentlyCreated(file: TFile): boolean {
     if (this.testing) return false;
     const t = this.recentlyCreated.get(file);
     if (!t) return false;
@@ -169,55 +192,47 @@ export default class PageStrider extends Plugin {
     this.recentlyCreated.delete(file);
     return false;
   }
-  getMarkdownLeafFile(leaf) {
+  getMarkdownLeafFile(leaf: WorkspaceLeaf | null | undefined): TFile | null {
     if (!leaf || leaf.isDeferred) return null;
-    const viewType = leaf.view?.getViewType?.() ?? leaf.getViewState?.()?.type;
+    const viewType = leaf.view.getViewType();
     if (viewType !== "markdown") return null;
-    if (leaf.view?.file instanceof TFile) return leaf.view.file;
-    const path = leaf.getViewState?.()?.state?.file;
+    if (leaf.view instanceof FileView && leaf.view.file instanceof TFile) return leaf.view.file;
+    const path = leaf.getViewState().state?.file;
     if (typeof path === "string") {
       const af = this.app.vault.getAbstractFileByPath(path);
       if (af instanceof TFile) return af;
     }
     return null;
   }
-  getMainLeaves() {
-    const out = [];
-    const seen = /* @__PURE__ */ new Set();
-    const add = (leaf) => {
-      if (!leaf || seen.has(leaf)) return;
+  getMainLeaves(): WorkspaceLeaf[] {
+    const out: WorkspaceLeaf[] = [];
+    const seen = new Set<WorkspaceLeaf>();
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      if (seen.has(leaf)) return;
       seen.add(leaf);
       if (this.isMainAreaLeaf(leaf)) out.push(leaf);
-    };
-    if (typeof this.app.workspace.iterateAllLeaves === "function") {
-      this.app.workspace.iterateAllLeaves(add);
-    } else {
-      for (const l of this.app.workspace.getLeavesOfType?.("markdown") ?? []) add(l);
-      for (const v of this.getViews()) add(v.leaf);
-      const mv = this.app.workspace.getActiveViewOfType?.(MarkdownView);
-      if (mv?.leaf) add(mv.leaf);
-    }
+    });
     return out;
   }
-  getTargetMainLeaf() {
+  getTargetMainLeaf(): WorkspaceLeaf | null {
     const ws = this.app.workspace;
     const active = ws.getActiveViewOfType(StriderView)?.leaf ?? ws.getActiveViewOfType(MarkdownView)?.leaf ?? null;
     if (this.isMainAreaLeaf(active)) return active;
-    const recent = this.app.workspace.getMostRecentLeaf?.(this.app.workspace.rootSplit);
+    const recent = this.app.workspace.getMostRecentLeaf(this.app.workspace.rootSplit);
     if (this.isMainAreaLeaf(recent)) return recent;
     return this.getMainLeaves()[0] ?? null;
   }
-  getCurrentTargetFile() {
+  getCurrentTargetFile(): TFile | null {
     const sv = this.app.workspace.getActiveViewOfType(StriderView);
     if (sv?.current?.file) return sv.current.file;
-    const activeFile = this.app.workspace.getActiveFile?.();
+    const activeFile = this.app.workspace.getActiveFile();
     if (activeFile instanceof TFile) return activeFile;
     const leaf = this.getTargetMainLeaf();
     if (leaf?.view instanceof StriderView) return leaf.view.current?.file ?? null;
     return this.getMarkdownLeafFile(leaf);
   }
-  shouldOpenInStrider(leaf, file, openState) {
-    if (!this.settings?.autoOpen || this.testing) return false;
+  shouldOpenInStrider(leaf: WorkspaceLeaf, file: unknown, openState: OpenViewState | undefined): file is TFile {
+    if (!this.settings.autoOpen || this.testing) return false;
     if (!(file instanceof TFile) || file.extension !== "md") return false;
     if (!this.isMainAreaLeaf(leaf)) return false;
     const normalFile = this.normalLeaves.get(leaf);
@@ -237,22 +252,21 @@ export default class PageStrider extends Plugin {
     return true;
   }
   /** Wraps WorkspaceLeaf.openFile so notes open directly in continuous view. */
-  patchLeafOpenFile() {
+  patchLeafOpenFile(): void {
     if (this.leafUnpatch) return;
-    const sampleLeaf = this.app.workspace.getMostRecentLeaf() ?? this.orderProvider?.explorerLeaf?.() ?? this.getMainLeaves()[0] ?? null;
-    const proto = WorkspaceLeaf?.prototype ?? (sampleLeaf ? Object.getPrototypeOf(sampleLeaf) : null);
+    const sampleLeaf = this.app.workspace.getMostRecentLeaf() ?? this.orderProvider?.explorerLeaf() ?? this.getMainLeaves()[0] ?? null;
+    const proto = (typeof WorkspaceLeaf === "function" ? WorkspaceLeaf.prototype : null)
+      ?? (sampleLeaf ? Object.getPrototypeOf(sampleLeaf) as WorkspaceLeaf : null);
     if (!proto || typeof proto.openFile !== "function") return;
-    const shouldOpen = (leaf, file, openState) => this.shouldOpenInStrider(leaf, file, openState);
+    const shouldOpen = (leaf: WorkspaceLeaf, file: TFile, openState: OpenViewState | undefined) => this.shouldOpenInStrider(leaf, file, openState);
     this.leafUnpatch = around(proto, {
-      openFile: (old) => async function(file, openState) {
+      openFile: (old) => async function(this: WorkspaceLeaf, file: TFile, openState?: OpenViewState): Promise<void> {
         if (shouldOpen(this, file, openState)) {
           const active = openState?.active ?? true;
           const rawSub = openState?.eState?.subpath;
           const subpath = typeof rawSub === "string" ? rawSub : void 0;
-          await this.setViewState(
-            { type: VIEW_TYPE, active, state: { file: file.path, offset: 0, subpath } },
-            openState?.eState
-          );
+          const state: StriderState = { file: file.path, offset: 0, subpath };
+          await this.setViewState({ type: VIEW_TYPE, active, state: { ...state } }, openState?.eState);
           return;
         }
         return old.call(this, file, openState);
@@ -260,14 +274,14 @@ export default class PageStrider extends Plugin {
     });
   }
   /** Converts Markdown tabs (at startup, on enable, after history navigation) to continuous view. */
-  convertAllMarkdownLeaves() {
-    if (!this.settings?.autoOpen || this.testing) return;
+  convertAllMarkdownLeaves(): void {
+    if (!this.settings.autoOpen || this.testing) return;
     for (const leaf of this.getMainLeaves()) {
       this.maybeConvertLeaf(leaf);
     }
   }
-  maybeConvertLeaf(leaf) {
-    if (!this.settings?.autoOpen || this.testing) return;
+  maybeConvertLeaf(leaf: WorkspaceLeaf): void {
+    if (!this.settings.autoOpen || this.testing) return;
     if (!this.isMainAreaLeaf(leaf) || leaf.isDeferred) return;
     if (this.convertingLeaves.has(leaf)) return;
     const file = this.getMarkdownLeafFile(leaf);
@@ -281,32 +295,28 @@ export default class PageStrider extends Plugin {
       this.normalLeaves.set(leaf, file);
       return;
     }
-    const vs = leaf.getViewState?.()?.state;
-    if (typeof vs?.subpath === "string" && vs.subpath.startsWith("#^")) {
+    const rawSub = leaf.getViewState().state?.subpath;
+    const subpath = typeof rawSub === "string" ? rawSub : undefined;
+    if (subpath?.startsWith("#^")) {
       this.normalLeaves.set(leaf, file);
       return;
     }
     const isActive = this.app.workspace.getActiveViewOfType(MarkdownView)?.leaf === leaf;
-    const subpath = typeof vs?.subpath === "string" ? vs.subpath : void 0;
     this.convertingLeaves.add(leaf);
     window.setTimeout(() => void (async () => {
       try {
-        if (!this.settings?.autoOpen || this.testing) return;
+        if (!this.settings.autoOpen || this.testing) return;
         if (this.normalLeaves.get(leaf) === file) return;
-        const curType = leaf.view?.getViewType?.() ?? leaf.getViewState?.()?.type;
-        if (curType !== "markdown") return;
-        await leaf.setViewState({
-          type: VIEW_TYPE,
-          active: isActive,
-          state: { file: file.path, offset: 0, subpath }
-        });
+        if (leaf.view.getViewType() !== "markdown") return;
+        const state: StriderState = { file: file.path, offset: 0, subpath };
+        await leaf.setViewState({ type: VIEW_TYPE, active: isActive, state: { ...state } });
       } finally {
         this.convertingLeaves.delete(leaf);
       }
     })(), 0);
   }
   /** Toggles the current tab between continuous and normal view. */
-  async toggleCurrent(view = null) {
+  async toggleCurrent(view: StriderView | null = null): Promise<void> {
     let sv = view ?? this.app.workspace.getActiveViewOfType(StriderView);
     if (!sv) {
       const target = this.getTargetMainLeaf();
@@ -322,7 +332,7 @@ export default class PageStrider extends Plugin {
       }
       return;
     }
-    let leaf = this.app.workspace.getActiveViewOfType(MarkdownView)?.leaf ?? null;
+    let leaf: WorkspaceLeaf | null = this.app.workspace.getActiveViewOfType(MarkdownView)?.leaf ?? null;
     if (!leaf) {
       const target = this.getTargetMainLeaf();
       if (target && this.getMarkdownLeafFile(target)) leaf = target;
@@ -335,36 +345,36 @@ export default class PageStrider extends Plugin {
     this.normalLeaves.delete(leaf);
     await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { file: file.path, offset: 0 } });
   }
-  async openView(file, extraState = {}) {
+  async openView(file: TFile, extraState: StriderState = {}): Promise<WorkspaceLeaf> {
     const leaf = this.app.workspace.getLeaf("tab");
     await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { file: file.path, offset: 0, ...extraState } });
     await this.app.workspace.revealLeaf(leaf);
     return leaf;
   }
   // Rebuild when the file explorer's sort order changes.
-  patchExplorer() {
+  patchExplorer(): void {
     const view = this.orderProvider.explorerView();
-    if (!view || typeof view.requestSort !== "function") return;
+    if (!view) return;
     if (this.patchedView === view) return;
     this.explorerUnpatch?.();
     this.patchedView = view;
     const onSort = () => window.setTimeout(() => this.checkSortOrder(true), 50);
     this.explorerUnpatch = around(view, {
-      requestSort: (old) => function(...args) {
+      requestSort: (old) => function(this: FileExplorerView, ...args: unknown[]) {
         const r = old.apply(this, args);
         onSort();
         return r;
       }
     });
   }
-  checkSortOrder(force = false) {
+  checkSortOrder(force = false): void {
     const so = this.orderProvider.readSortOrder();
     if (force || so !== this.lastSortOrder) {
       this.lastSortOrder = so;
       for (const v of this.getViews()) v.scheduleReorder();
     }
   }
-  updateStatusBar(view) {
+  updateStatusBar(view?: StriderView): void {
     if (!this.statusEl) return;
     const v = view ?? this.app.workspace.getActiveViewOfType(StriderView);
     if (!v || !v.current) {
@@ -377,14 +387,14 @@ export default class PageStrider extends Plugin {
     this.statusEl.setText(t("statusBar", v.current.file.basename, i + 1, v.order.length));
     this.statusEl.setAttr("title", t("statusBarTitle", this.lastOrderMethod));
   }
-  log(level, msg) {
-    const time = (/* @__PURE__ */ new Date()).toLocaleTimeString();
+  log(level: LogLevel, msg: string): void {
+    const time = new Date().toLocaleTimeString();
     this.entries.push({ level, msg, time });
     if (this.entries.length > 500) this.entries.shift();
     // Entries go to the diagnostic report; only failures are written to the console.
     if (level === "FAIL") console.error(`[Page Strider] ${msg}`);
   }
-  reportText(fromIndex = 0) {
+  reportText(fromIndex = 0): string {
     const head = [
       `Page Strider ${this.manifest.version} / apiVersion ${apiVersion}`,
       `Editor: ${this.editorMode === "embedded" ? "embedded" : this.editorMode === "fallback" ? "plain-text fallback" : "unknown"}`,
@@ -394,7 +404,7 @@ export default class PageStrider extends Plugin {
     const lines = this.entries.slice(fromIndex).map((e) => `${e.time} [${e.level}] ${e.msg}`);
     return [...head, "", ...lines].join("\n");
   }
-  async copyReport(fromIndex = 0) {
+  async copyReport(fromIndex = 0): Promise<void> {
     try {
       await navigator.clipboard.writeText(this.reportText(fromIndex));
       new Notice(t("noticeReportCopied"));

@@ -1,22 +1,32 @@
-import { Component, ItemView, Keymap, MarkdownRenderer, Modal, Notice, TFile } from "obsidian";
-import { getEmbeddedEditorClass, FallbackEditor } from "./editor";
+import { App, Component, ItemView, Keymap, MarkdownRenderer, Modal, Notice, PaneType, TAbstractFile, TFile, TFolder, ViewStateResult, WorkspaceLeaf } from "obsidian";
+import { EditorOptions, FallbackEditor, NoteEditor, getEmbeddedEditorClass } from "./editor";
 import { t } from "./i18n";
+import { errorMessage, isElement, isNode, openGlobalSearch, updateLeafHeader, viewTitleEl } from "./internals";
+import type { OrderBase } from "./order";
+import type PageStrider from "./main";
+import type { StriderSettings } from "./settings";
 
 export const VIEW_TYPE = "page-strider";
 const SAVE_DELAY_MS = 800;
-export function splitFrontmatter(text) {
+export function splitFrontmatter(text: string): { fm: string; body: string; fmLines: number } {
   const m = text.match(/^---\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/);
   if (!m) return { fm: "", body: text, fmLines: 0 };
   return { fm: m[0], body: text.slice(m[0].length), fmLines: (m[0].match(/\n/g) ?? []).length };
 }
-const ConflictModal = class extends Modal {
-  constructor(app, file, onChoose) {
+type ConflictChoice = "mine" | "theirs";
+
+class ConflictModal extends Modal {
+  file: TFile;
+  onChoose: (choice: ConflictChoice) => void;
+  chosen: boolean;
+
+  constructor(app: App, file: TFile, onChoose: (choice: ConflictChoice) => void) {
     super(app);
     this.file = file;
     this.onChoose = onChoose;
     this.chosen = false;
   }
-  onOpen() {
+  override onOpen(): void {
     const { contentEl } = this;
     this.titleEl.setText(t("conflictTitle"));
     contentEl.createEl("p", {
@@ -36,16 +46,102 @@ const ConflictModal = class extends Modal {
       this.close();
     };
   }
-  onClose() {
+  override onClose(): void {
     if (!this.chosen) {
       this.chosen = true;
       this.onChoose("mine");
     }
     this.contentEl.empty();
   }
-};
-export const StriderView = class extends ItemView {
-  constructor(leaf, plugin) {
+}
+
+export type FrameState = "empty" | "rendered" | "placeholder" | "editing" | "destroyed";
+
+/** One note in the continuous view. */
+export interface Frame {
+  file: TFile;
+  el: HTMLDivElement;
+  header: HTMLDivElement;
+  folderEl: HTMLDivElement;
+  titleEl: HTMLDivElement;
+  body: HTMLDivElement;
+  state: FrameState;
+  component: Component | null;
+  token: number;
+  showAll: boolean;
+  fmLines: number;
+}
+
+/** The note being edited in place. */
+interface EditSession {
+  frame: Frame;
+  editor: NoteEditor;
+  timer: number | null;
+  lastSaved: string | null;
+  conflict: boolean;
+  saving: boolean;
+  saveFailed: boolean;
+  modal: Modal | null;
+}
+
+interface Anchor {
+  frame: Frame;
+  offset: number;
+}
+
+/** View state saved in the workspace layout and passed by setViewState(). */
+export interface StriderState {
+  file?: string | null;
+  offset?: number;
+  subpath?: string | null;
+  crossFolders?: boolean;
+}
+
+export function readState(state: unknown): StriderState {
+  if (!state || typeof state !== "object") return {};
+  const s = state as Record<string, unknown>;
+  const out: StriderState = {};
+  if (typeof s.file === "string") out.file = s.file;
+  if (typeof s.offset === "number") out.offset = s.offset;
+  if (typeof s.subpath === "string") out.subpath = s.subpath;
+  if (typeof s.crossFolders === "boolean") out.crossFolders = s.crossFolders;
+  return out;
+}
+
+
+export class StriderView extends ItemView {
+  plugin: PageStrider;
+  frames: Frame[];
+  order: TFile[];
+  startPath: string | null;
+  pendingState: StriderState | null;
+  started: boolean;
+  current: Frame | null;
+  anchor: Anchor | null;
+  editing: EditSession | null;
+  exitPromise: Promise<void> | null;
+  savePromise: Promise<void>;
+  filling: boolean;
+  reordering: boolean;
+  reorderQueued: boolean;
+  smoothScrolling: boolean;
+  smoothTimer: number | null;
+  rafPending: boolean;
+  reorderTimer: number | null;
+  domReady: boolean;
+  overrideCrossFolders: boolean | null;
+  startGen: number;
+  scopeFolder: TFolder | null;
+  reorderDeferred: boolean;
+  lastGoodState: { file: string; offset: number } | null;
+  declare scroller: HTMLElement;
+  declare topMarker: HTMLDivElement;
+  declare framesEl: HTMLDivElement;
+  declare bottomMarker: HTMLDivElement;
+  declare emptyEl: HTMLDivElement;
+  declare ro: ResizeObserver;
+
+  constructor(leaf: WorkspaceLeaf, plugin: PageStrider) {
     super(leaf);
     this.plugin = plugin;
     this.frames = [];
@@ -73,81 +169,83 @@ export const StriderView = class extends ItemView {
     this.reorderDeferred = false;
     this.lastGoodState = null;
   }
-  get settings() {
+  get settings(): StriderSettings {
     return this.plugin.settings;
   }
-  get effectiveCrossFolders() {
+  get effectiveCrossFolders(): boolean {
     return this.overrideCrossFolders !== null ? this.overrideCrossFolders : this.settings.crossFolders;
   }
-  getViewType() {
+  getViewType(): string {
     return VIEW_TYPE;
   }
-  getIcon() {
+  override getIcon(): string {
     return "scroll-text";
   }
-  getDisplayText() {
+  getDisplayText(): string {
     return this.current ? t("continuousSuffix", this.current.file.basename) : t("pluginName");
   }
   // ---------- View state ----------
-  getState() {
-    const extra = this.overrideCrossFolders !== null ? { crossFolders: this.overrideCrossFolders } : {};
+  override getState(): Record<string, unknown> {
+    const extra: StriderState = this.overrideCrossFolders !== null ? { crossFolders: this.overrideCrossFolders } : {};
     const f = this.current ?? this.frames[0];
     if (!f) return { file: this.pendingState?.file ?? this.startPath, ...extra };
     const visible = !!this.scroller?.clientHeight;
     // A background tab cannot be measured (it reads 0), so return the last measured position.
     if (!visible && this.lastGoodState?.file === f.file.path) return { ...this.lastGoodState, ...extra };
     const offset = this.frameTop(f);
-    const st = { file: f.file.path, offset: Number.isFinite(offset) ? Math.round(offset) : 0 };
+    const st: { file: string; offset: number } = { file: f.file.path, offset: Number.isFinite(offset) ? Math.round(offset) : 0 };
     if (visible) this.lastGoodState = st;
     return { ...st, ...extra };
   }
-  async setState(state, result) {
-    if (typeof state?.crossFolders === "boolean") {
+  override async setState(rawState: unknown, result: ViewStateResult): Promise<void> {
+    const state = readState(rawState);
+    if (typeof state.crossFolders === "boolean") {
       this.overrideCrossFolders = state.crossFolders;
     }
-    if (state?.file) {
+    if (state.file) {
       if (!this.domReady) {
         this.pendingState = state;
       } else if (!this.started || state.file !== this.current?.file.path) {
         // Moving to another note in the same tab should be recorded in back/forward history.
         if (this.started && result) result.history = true;
         await this.start(state.file, state.offset ?? 0, state.subpath ?? null);
-      } else if (state.subpath) {
+      } else if (state.subpath && this.current) {
         const off = this.findSubpathOffset(this.current, state.subpath);
         if (off !== null) {
           this.anchor = { frame: this.current, offset: off };
           this.restoreAnchor();
         }
-      } else if (typeof state.offset === "number" && Math.abs(this.frameTop(this.current) - state.offset) > 5) {
+      } else if (typeof state.offset === "number" && this.current && Math.abs(this.frameTop(this.current) - state.offset) > 5) {
         this.anchor = { frame: this.current, offset: state.offset };
         this.restoreAnchor();
       }
     }
-    return super.setState(state, result);
+    return super.setState(rawState, result);
   }
-  setEphemeralState(eState) {
-    super.setEphemeralState?.(eState);
-    if (typeof eState?.subpath === "string" && this.current) {
-      const off = this.findSubpathOffset(this.current, eState.subpath);
+  override setEphemeralState(eState: unknown): void {
+    super.setEphemeralState(eState);
+    const subpath = eState && typeof eState === "object" ? (eState as { subpath?: unknown }).subpath : undefined;
+    if (typeof subpath === "string" && this.current) {
+      const off = this.findSubpathOffset(this.current, subpath);
       if (off !== null) {
         this.anchor = { frame: this.current, offset: off };
         this.restoreAnchor();
       }
     }
   }
-  findSubpathOffset(f, subpath) {
-    if (!subpath || typeof subpath !== "string" || !subpath.startsWith("#")) return null;
+  findSubpathOffset(f: Frame, subpath: string | null): number | null {
+    if (!subpath || !subpath.startsWith("#")) return null;
     const raw = subpath.slice(1).trim();
     if (!raw || raw.startsWith("^")) return null;
-    const headings = Array.from(f.body.querySelectorAll("h1, h2, h3, h4, h5, h6"));
-    const norm = (s) => s.replace(/\s+/g, " ").trim().toLowerCase();
+    const headings = Array.from(f.body.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6"));
+    const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
     const target = norm(raw.split("#").pop() ?? raw);
     const h = headings.find((el) => norm(el.dataset.heading ?? el.textContent ?? "") === target);
     if (!h) return null;
     return -(h.getBoundingClientRect().top - f.el.getBoundingClientRect().top) + 12;
   }
   // ---------- Start and close ----------
-  ensureDom() {
+  ensureDom(): void {
     if (this.domReady) return;
     const c = this.contentEl;
     c.empty();
@@ -183,9 +281,9 @@ export const StriderView = class extends ItemView {
     this.registerDomEvent(c, "mousedown", (e) => this.onMouseDownAnywhere(e), true);
     this.domReady = true;
   }
-  async onOpen() {
+  override async onOpen(): Promise<void> {
     this.ensureDom();
-    this.addAction?.("file-text", t("switchToNormal"), () => void this.plugin.toggleCurrent(this));
+    this.addAction("file-text", t("switchToNormal"), () => void this.plugin.toggleCurrent(this));
     this.registerEvent(this.app.vault.on("modify", (f) => void this.onModify(f)));
     this.registerEvent(this.app.vault.on("create", (f) => this.onStructureChange(f)));
     this.registerEvent(this.app.vault.on("rename", (f) => this.onStructureChange(f)));
@@ -193,10 +291,10 @@ export const StriderView = class extends ItemView {
     if (this.pendingState) {
       const s = this.pendingState;
       this.pendingState = null;
-      await this.start(s.file, s.offset ?? 0, s.subpath ?? null);
+      if (s.file) await this.start(s.file, s.offset ?? 0, s.subpath ?? null);
     }
   }
-  async onClose() {
+  override async onClose(): Promise<void> {
     if (this.reorderTimer) {
       window.clearTimeout(this.reorderTimer);
       this.reorderTimer = null;
@@ -212,16 +310,16 @@ export const StriderView = class extends ItemView {
     this.ro?.disconnect();
     this.plugin.updateStatusBar();
   }
-  computeOrder(startFile) {
+  computeOrder(startFile: OrderBase): TFile[] {
     try {
       return this.plugin.orderProvider.notes(startFile, this.effectiveCrossFolders);
     } catch (e) {
       console.error("[Page Strider] order failed", e);
-      this.plugin.log("FAIL", `Order could not be computed (${e?.message ?? e}); showing the starting note only`);
+      this.plugin.log("FAIL", `Order could not be computed (${errorMessage(e)}); showing the starting note only`);
       return startFile instanceof TFile ? [startFile] : [];
     }
   }
-  async start(path, offset = 0, subpath = null) {
+  async start(path: string, offset = 0, subpath: string | null = null): Promise<void> {
     this.ensureDom();
     // If starts overlap, only the latest one continues.
     const gen = ++this.startGen;
@@ -268,7 +366,7 @@ export const StriderView = class extends ItemView {
     this.updateCurrent(true);
   }
   /** Always end editing (on restart, out of range or close). Tries to save, then disposes of any remaining editor. */
-  async forceExitEdit(reason) {
+  async forceExitEdit(reason: string): Promise<void> {
     const ed0 = this.editing;
     if (ed0?.conflict) {
       ed0.modal?.close();
@@ -286,18 +384,18 @@ export const StriderView = class extends ItemView {
     left.conflict = false;
     this.editing = null;
     this.removeChild(left.editor);
-    left.editor.destroy?.();
+    left.editor.destroy();
     left.frame.el.removeClass("ps-is-editing");
     if (left.frame.state === "editing") left.frame.state = "empty";
   }
   // ---------- Note frames ----------
-  createFrame(file) {
+  createFrame(file: TFile): Frame {
     const el = createDiv({ cls: "ps-frame" });
     const header = el.createDiv({ cls: "ps-frame-header" });
     const folderEl = header.createDiv({ cls: "ps-frame-folder" });
     const titleEl = header.createDiv({ cls: "ps-frame-title inline-title" });
     const body = el.createDiv({ cls: "ps-frame-body markdown-rendered" });
-    const f = { file, el, header, folderEl, titleEl, body, state: "empty", component: null, token: 0, showAll: false, fmLines: 0 };
+    const f: Frame = { file, el, header, folderEl, titleEl, body, state: "empty", component: null, token: 0, showAll: false, fmLines: 0 };
     titleEl.addEventListener("click", (e) => void this.openInTab(f, Keymap.isModEvent(e) || "tab"));
     body.addEventListener("click", (e) => this.onBodyClick(e, f));
     body.addEventListener("mouseover", (e) => this.onBodyHover(e, f));
@@ -305,7 +403,7 @@ export const StriderView = class extends ItemView {
     this.updateHeader(f, null);
     return f;
   }
-  destroyFrame(f) {
+  destroyFrame(f: Frame): void {
     f.token++;
     this.ro?.unobserve(f.el);
     if (f.component) {
@@ -315,26 +413,26 @@ export const StriderView = class extends ItemView {
     f.el.remove();
     f.state = "destroyed";
   }
-  updateHeader(f, prev) {
+  updateHeader(f: Frame, prev: Frame | null): void {
     f.header.toggleClass("ps-hidden", !this.settings.showHeader);
     f.titleEl.setText(f.file.basename);
     const showFolder = this.effectiveCrossFolders && (!prev || prev.file.parent !== f.file.parent);
     f.folderEl.setText(showFolder ? f.file.parent?.path && f.file.parent.path !== "/" ? f.file.parent.path : t("vaultRoot") : "");
     f.folderEl.toggleClass("ps-hidden", !showFolder);
   }
-  updateAllHeaders() {
+  updateAllHeaders(): void {
     this.frames.forEach((f, i) => this.updateHeader(f, this.frames[i - 1] ?? null));
   }
-  async renderFrame(f) {
+  async renderFrame(f: Frame): Promise<void> {
     if (f.state === "editing" || f.state === "destroyed") return;
     const token = ++f.token;
-    let text;
+    let text: string;
     try {
       text = await this.app.vault.cachedRead(f.file);
     } catch {
       return;
     }
-    if (token !== f.token || f.state === "editing" || f.state === "destroyed") return;
+    if (token !== f.token || this.isGone(f)) return;
     const comp = new Component();
     this.addChild(comp);
     const out = createDiv();
@@ -371,9 +469,9 @@ export const StriderView = class extends ItemView {
       }
     } catch (e) {
       console.error("[Page Strider] render failed", e);
-      out.createDiv({ cls: "ps-error", text: t("renderFailed", e?.message ?? String(e)) });
+      out.createDiv({ cls: "ps-error", text: t("renderFailed", errorMessage(e)) });
     }
-    if (token !== f.token || f.state === "editing" || f.state === "destroyed") {
+    if (token !== f.token || this.isGone(f)) {
       this.removeChild(comp);
       return;
     }
@@ -384,7 +482,11 @@ export const StriderView = class extends ItemView {
     f.el.removeClass("ps-placeholder");
     f.state = "rendered";
   }
-  releaseFrame(f) {
+  /** True once the frame was taken over by the editor or destroyed (the state can change during an await). */
+  isGone(f: Frame): boolean {
+    return f.state === "editing" || f.state === "destroyed";
+  }
+  releaseFrame(f: Frame): void {
     if (f.state !== "rendered") return;
     const h = f.el.offsetHeight;
     f.token++;
@@ -398,26 +500,26 @@ export const StriderView = class extends ItemView {
     f.state = "placeholder";
   }
   // ---------- Scroll anchoring ----------
-  frameTop(f) {
+  frameTop(f: Frame): number {
     return f.el.getBoundingClientRect().top - this.scroller.getBoundingClientRect().top;
   }
-  isVisible(f) {
+  isVisible(f: Frame): boolean {
     const r = f.el.getBoundingClientRect();
     const s = this.scroller.getBoundingClientRect();
     return r.bottom > s.top && r.top < s.bottom;
   }
-  centerFrame() {
+  centerFrame(): Frame | null {
     if (!this.frames.length) return null;
     const s = this.scroller.getBoundingClientRect();
     const mid = s.top + s.height / 2;
     const n = this.frames.length;
-    const c = Math.max(0, this.frames.indexOf(this.current));
-    let best = null;
+    const c = Math.max(0, this.current ? this.frames.indexOf(this.current) : -1);
+    let best: Frame | null = null;
     let bestD = Infinity;
     for (let d = 0; d < n; d++) {
       let any = false;
       for (const j of d === 0 ? [c] : [c - d, c + d]) {
-        const f = this.frames[j];
+        const f = this.frames[j] as Frame | undefined;
         if (!f) continue;
         any = true;
         const r = f.el.getBoundingClientRect();
@@ -432,19 +534,19 @@ export const StriderView = class extends ItemView {
     }
     return best;
   }
-  captureAnchor() {
-    let f = this.editing && this.isVisible(this.editing.frame) ? this.editing.frame : this.centerFrame();
+  captureAnchor(): void {
+    const f = this.editing && this.isVisible(this.editing.frame) ? this.editing.frame : this.centerFrame();
     if (!f) return;
     this.anchor = { frame: f, offset: this.frameTop(f) };
   }
-  restoreAnchor() {
+  restoreAnchor(): void {
     if (this.smoothScrolling) return;
     const a = this.anchor;
     if (!a || !a.frame.el.isConnected) return;
     const d = this.frameTop(a.frame) - a.offset;
     if (Math.abs(d) > 0.5) this.scroller.scrollTop += d;
   }
-  scheduleTick() {
+  scheduleTick(): void {
     if (this.rafPending) return;
     this.rafPending = true;
     window.requestAnimationFrame(() => {
@@ -454,12 +556,12 @@ export const StriderView = class extends ItemView {
     });
   }
   // ---------- Loading neighbors ----------
-  neighbor(file, dir) {
+  neighbor(file: TFile, dir: number): TFile | null {
     const i = this.order.indexOf(file);
     if (i < 0) return null;
     return this.order[i + dir] ?? null;
   }
-  async fill() {
+  async fill(): Promise<void> {
     if (this.filling || this.reordering || this.smoothScrolling || !this.started || !this.frames.length) return;
     if (!this.scroller.clientHeight) return;
     this.filling = true;
@@ -492,16 +594,16 @@ export const StriderView = class extends ItemView {
       this.updateMarkers();
     }
   }
-  async insertFrame(file, where) {
+  async insertFrame(file: TFile, where: "before" | "after"): Promise<Frame> {
     if (!this.anchor || !this.anchor.frame.el.isConnected) this.captureAnchor();
     const f = this.createFrame(file);
     if (where === "after") {
-      const prev = this.frames[this.frames.length - 1];
+      const prev = this.frames[this.frames.length - 1] ?? null;
       this.frames.push(f);
       this.framesEl.appendChild(f.el);
       this.updateHeader(f, prev);
     } else {
-      const next = this.frames[0];
+      const next = this.frames[0] as Frame | undefined;
       this.frames.unshift(f);
       this.framesEl.insertBefore(f.el, this.framesEl.firstChild);
       this.updateHeader(f, null);
@@ -512,11 +614,11 @@ export const StriderView = class extends ItemView {
     this.restoreAnchor();
     return f;
   }
-  updateMarkers() {
-    const first = this.frames[0];
-    const last = this.frames[this.frames.length - 1];
-    const atTop = first && !this.neighbor(first.file, -1);
-    const atBottom = last && !this.neighbor(last.file, 1);
+  updateMarkers(): void {
+    const first = this.frames[0] as Frame | undefined;
+    const last = this.frames[this.frames.length - 1] as Frame | undefined;
+    const atTop = !!first && !this.neighbor(first.file, -1);
+    const atBottom = !!last && !this.neighbor(last.file, 1);
     const folderPath = first?.file.parent?.path;
     const where = this.effectiveCrossFolders ? t("scopeVault") : t("scopeFolder", folderPath === "/" || !folderPath ? t("vaultRoot") : folderPath);
     this.topMarker.setText(atTop ? t("markerTop", where) : "");
@@ -525,18 +627,19 @@ export const StriderView = class extends ItemView {
     this.bottomMarker.toggleClass("ps-hidden", !atBottom);
   }
   // ---------- Current note and unrendering ----------
-  updateCurrent(force = false) {
+  updateCurrent(force = false): void {
     const f = this.centerFrame();
     if (!f) return;
     if (f === this.current && !force) return;
     this.current = f;
-    this.leaf.updateHeader?.();
-    this.titleEl?.setText?.(this.getDisplayText());
+    updateLeafHeader(this.leaf);
+    viewTitleEl(this)?.setText(this.getDisplayText());
     this.plugin.updateStatusBar(this);
     this.manageRendering();
-    this.app.workspace.requestSaveLayout?.();
+    this.app.workspace.requestSaveLayout();
   }
-  manageRendering() {
+  manageRendering(): void {
+    if (!this.current) return;
     const ci = this.frames.indexOf(this.current);
     if (ci < 0) return;
     const keep = this.settings.keepRendered;
@@ -546,7 +649,7 @@ export const StriderView = class extends ItemView {
       else if (!near && f.state === "rendered") this.releaseFrame(f);
       else if (!near && f.state === "editing" && this.settings.autoExitOffscreen) {
         void this.exitEdit("scrolled off screen").then(() => {
-          const ni = this.frames.indexOf(this.current);
+          const ni = this.current ? this.frames.indexOf(this.current) : -1;
           const fi = this.frames.indexOf(f);
           if (ni >= 0 && fi >= 0 && Math.abs(fi - ni) > keep) this.releaseFrame(f);
         });
@@ -554,10 +657,10 @@ export const StriderView = class extends ItemView {
     });
   }
   // ---------- Clicks ----------
-  onBodyHover(e, f) {
+  onBodyHover(e: MouseEvent, f: Frame): void {
     const target = e.target;
-    if (!(target instanceof Element) && !target?.instanceOf?.(Element)) return;
-    const a = target.closest("a.internal-link");
+    if (!isElement(target)) return;
+    const a = target.closest<HTMLElement>("a.internal-link");
     if (!a) return;
     this.app.workspace.trigger("hover-link", {
       event: e,
@@ -568,10 +671,10 @@ export const StriderView = class extends ItemView {
       sourcePath: f.file.path
     });
   }
-  onBodyClick(e, f) {
+  onBodyClick(e: MouseEvent, f: Frame): void {
     if (f.state !== "rendered" && f.state !== "placeholder") return;
     const el = e.target;
-    if (!(el instanceof Element) && !el?.instanceOf?.(Element)) return;
+    if (!isElement(el)) return;
     const a = el.closest("a");
     if (a) {
       const href = a.dataset.href ?? a.getAttribute("href") ?? "";
@@ -580,7 +683,7 @@ export const StriderView = class extends ItemView {
         void this.app.workspace.openLinkText(href, f.file.path, Keymap.isModEvent(e));
       } else if (a.classList.contains("tag")) {
         e.preventDefault();
-        this.app.internalPlugins?.getPluginById?.("global-search")?.instance?.openGlobalSearch?.(`tag:${a.textContent}`);
+        openGlobalSearch(this.app, `tag:${a.textContent ?? ""}`);
       } else if (href.startsWith("#")) {
         e.preventDefault();
         const id = decodeURIComponent(href.slice(1));
@@ -592,7 +695,7 @@ export const StriderView = class extends ItemView {
       }
       return;
     }
-    const cb = el.closest("input.task-list-item-checkbox");
+    const cb = el.closest<HTMLInputElement>("input.task-list-item-checkbox");
     if (cb) {
       e.preventDefault();
       e.stopPropagation();
@@ -609,10 +712,10 @@ export const StriderView = class extends ItemView {
    * checkbox's position among the note's rendered tasks is matched with the tasks in Obsidian's
    * metadata cache, whose positions are lines in the file.
    */
-  taskLineOf(f, cb) {
+  taskLineOf(f: Frame, cb: HTMLInputElement): number | null {
     const items = this.app.metadataCache.getFileCache(f.file)?.listItems ?? [];
     const tasks = items.filter((it) => it.task !== undefined);
-    const boxes = Array.from(f.body.querySelectorAll("input.task-list-item-checkbox")).filter((el) => !el.closest(".internal-embed, .ps-frontmatter"));
+    const boxes = Array.from(f.body.querySelectorAll<HTMLInputElement>("input.task-list-item-checkbox")).filter((el) => !el.closest(".internal-embed, .ps-frontmatter"));
     const i = boxes.indexOf(cb);
     if (i < 0) return null;
     // A large note that is only partly rendered shows its first tasks; otherwise the counts must match.
@@ -620,7 +723,7 @@ export const StriderView = class extends ItemView {
     if (truncated ? boxes.length > tasks.length : boxes.length !== tasks.length) return null;
     return tasks[i].position.start.line;
   }
-  async toggleTask(f, cb, e) {
+  async toggleTask(f: Frame, cb: HTMLInputElement, e: MouseEvent): Promise<void> {
     const line = this.taskLineOf(f, cb);
     if (line === null) {
       await this.enterEdit(f, e);
@@ -631,9 +734,9 @@ export const StriderView = class extends ItemView {
     await this.app.vault.process(f.file, (data) => {
       const eol = data.includes("\r\n") ? "\r\n" : "\n";
       const lines = data.split(/\r?\n/);
-      const L = lines[line];
+      const L = lines[line] as string | undefined;
       if (L != null && taskRe.test(L)) {
-        lines[line] = L.replace(taskRe, (_m, head, c) => head + (c === " " ? "x" : " ") + "]");
+        lines[line] = L.replace(taskRe, (_m: string, head: string, c: string) => head + (c === " " ? "x" : " ") + "]");
         changed = true;
         return lines.join(eol);
       }
@@ -642,33 +745,33 @@ export const StriderView = class extends ItemView {
     // If the line cannot be identified, start editing instead of silently doing nothing.
     if (!changed) await this.enterEdit(f, e);
   }
-  onMouseDownAnywhere(e) {
+  onMouseDownAnywhere(e: MouseEvent): void {
     if (!this.editing || this.editing.conflict) return;
-    if (e.target && this.editing.frame.el.contains(e.target)) return;
+    if (isNode(e.target) && this.editing.frame.el.contains(e.target)) return;
     if (e.target === this.scroller && e.offsetX >= this.scroller.clientWidth) return;
     void this.exitEdit("clicked outside");
   }
-  async openInTab(f, newLeaf) {
+  async openInTab(f: Frame, newLeaf: PaneType | boolean): Promise<void> {
     if (this.editing?.frame === f) await this.exitEdit("open in normal tab");
     const leaf = this.app.workspace.getLeaf(newLeaf);
     this.plugin.normalLeaves.set(leaf, f.file);
     await leaf.openFile(f.file);
   }
   // ---------- Editing ----------
-  async enterEdit(f, evt) {
+  async enterEdit(f: Frame, evt: MouseEvent | null): Promise<void> {
     if (this.exitPromise) await this.exitPromise;
     if (this.editing?.frame === f) return;
     if (this.editing) await this.exitEdit("switched note");
     if (this.editing) return;
     if (f.state === "destroyed" || !f.el.isConnected) return;
-    let text;
+    let text: string;
     try {
       text = await this.app.vault.read(f.file);
     } catch {
       return;
     }
-    if (f.state === "destroyed" || !f.el.isConnected) return;
-    if (this.editing || f.state === "editing") return;
+    if (this.isGone(f) || !f.el.isConnected) return;
+    if (this.editing) return;
     this.anchor = { frame: f, offset: this.frameTop(f) };
     f.token++;
     if (f.component) {
@@ -680,14 +783,14 @@ export const StriderView = class extends ItemView {
     f.state = "editing";
     f.el.addClass("ps-is-editing");
     const holder = f.body.createDiv({ cls: "ps-editor-holder" });
-    const opts = {
+    const opts: EditorOptions = {
       file: f.file,
       leaf: this.leaf,
       value: text,
       onChange: () => this.scheduleSave(),
       onEscape: () => void this.exitEdit("Esc")
     };
-    let ed = null;
+    let ed: NoteEditor | null = null;
     if (this.plugin.editorMode !== "fallback") {
       try {
         const C = getEmbeddedEditorClass(this.app);
@@ -697,7 +800,7 @@ export const StriderView = class extends ItemView {
       } catch (e) {
         console.error("[Page Strider] embedded editor failed", e);
         this.plugin.editorMode = "fallback";
-        this.plugin.log("FAIL", `Embedded editor unavailable; using the plain-text editor (${e?.message ?? e})`);
+        this.plugin.log("FAIL", `Embedded editor unavailable; using the plain-text editor (${errorMessage(e)})`);
         new Notice(t("noticeFallbackEditor"));
         holder.empty();
         ed = null;
@@ -707,23 +810,24 @@ export const StriderView = class extends ItemView {
       ed = new FallbackEditor(this.app, holder, opts);
       this.addChild(ed);
     }
+    const editor = ed;
     this.editing = { frame: f, editor: ed, timer: null, lastSaved: text, conflict: false, saving: false, saveFailed: false, modal: null };
     this.restoreAnchor();
     const fallbackPos = splitFrontmatter(text).fm.length;
     window.requestAnimationFrame(() => {
-      if (this.editing?.editor !== ed) return;
+      if (this.editing?.editor !== editor) return;
       this.restoreAnchor();
-      ed.placeCursor(evt?.clientX ?? -1, evt?.clientY ?? -1, fallbackPos);
-      ed.focus();
+      editor.placeCursor(evt?.clientX ?? -1, evt?.clientY ?? -1, fallbackPos);
+      editor.focus();
     });
   }
-  scheduleSave() {
+  scheduleSave(): void {
     const ed = this.editing;
     if (!ed) return;
     if (ed.timer) window.clearTimeout(ed.timer);
     ed.timer = window.setTimeout(() => void this.save(), SAVE_DELAY_MS);
   }
-  save() {
+  save(): Promise<void> {
     const ed = this.editing;
     if (!ed) return this.savePromise;
     if (ed.timer) {
@@ -734,7 +838,7 @@ export const StriderView = class extends ItemView {
     });
     return this.savePromise;
   }
-  async doSave(ed) {
+  async doSave(ed: EditSession): Promise<void> {
     if (ed.conflict) return;
     ed.saveFailed = false;
     const text = ed.editor.currentText();
@@ -749,13 +853,13 @@ export const StriderView = class extends ItemView {
       ed.lastSaved = prev;
       ed.saveFailed = true;
       console.error("[Page Strider] save failed", e);
-      this.plugin.log("FAIL", `Save failed (${ed.frame.file.basename}: ${e?.message ?? e})`);
+      this.plugin.log("FAIL", `Save failed (${ed.frame.file.basename}: ${errorMessage(e)})`);
       new Notice(t("noticeSaveFailed", ed.frame.file.basename));
     } finally {
       ed.saving = false;
     }
   }
-  exitEdit(reason, force = false) {
+  exitEdit(reason: string, force = false): Promise<void> {
     if (this.exitPromise) return this.exitPromise;
     if (!this.editing) return Promise.resolve();
     this.exitPromise = this.doExit(reason, force).finally(() => {
@@ -763,7 +867,7 @@ export const StriderView = class extends ItemView {
     });
     return this.exitPromise;
   }
-  async doExit(reason, force = false) {
+  async doExit(reason: string, force = false): Promise<void> {
     const ed = this.editing;
     if (!ed) return;
     await this.save();
@@ -777,7 +881,7 @@ export const StriderView = class extends ItemView {
     if (this.isVisible(f)) this.anchor = { frame: f, offset: this.frameTop(f) };
     this.editing = null;
     this.removeChild(ed.editor);
-    ed.editor.destroy?.();
+    ed.editor.destroy();
     f.el.removeClass("ps-is-editing");
     if (f.state === "editing") f.state = "empty";
     this.plugin.lastExitReason = reason;
@@ -789,18 +893,18 @@ export const StriderView = class extends ItemView {
     }
   }
   // ---------- External changes ----------
-  async onModify(file) {
+  async onModify(file: TAbstractFile): Promise<void> {
     const f = this.frames.find((x) => x.file === file);
     if (/byModified/.test(this.plugin.orderProvider.sortOrder ?? "")) {
       // With modified-time sorting every save changes the order; defer rebuilding until editing ends.
       if (this.editing) this.reorderDeferred = true;
       else this.scheduleReorder();
     }
-    if (!f) return;
+    if (!f || !(file instanceof TFile)) return;
     const ed = this.editing;
     if (ed && ed.frame === f) {
       if (ed.saving || ed.conflict) return;
-      let disk;
+      let disk: string;
       try {
         disk = await this.app.vault.read(file);
       } catch {
@@ -814,7 +918,7 @@ export const StriderView = class extends ItemView {
       }
       ed.conflict = true;
       this.plugin.log("INFO", `Note changed externally while editing (${file.basename})`);
-      const modal = new ConflictModal(this.app, file, async (choice) => {
+      const modal = new ConflictModal(this.app, file, (choice) => void (async () => {
         ed.modal = null;
         if (choice === "theirs") {
           if (this.editing === ed) {
@@ -839,14 +943,14 @@ export const StriderView = class extends ItemView {
             await this.app.vault.modify(file, mine);
           }
         }
-      });
+      })());
       ed.modal = modal;
       modal.open();
       return;
     }
     if (f.state === "rendered") await this.renderFrame(f);
   }
-  onDelete(file) {
+  onDelete(file: TAbstractFile): void {
     const ed = this.editing;
     if (ed && ed.frame.file === file) {
       if (ed.timer) window.clearTimeout(ed.timer);
@@ -854,20 +958,20 @@ export const StriderView = class extends ItemView {
       ed.conflict = false;
       this.editing = null;
       this.removeChild(ed.editor);
-      ed.editor.destroy?.();
+      ed.editor.destroy();
       ed.frame.el.removeClass("ps-is-editing");
       ed.frame.body.empty();
       if (ed.frame.state === "editing") ed.frame.state = "empty";
-      new Notice(t("noticeDeletedWhileEditing", file.basename));
+      new Notice(t("noticeDeletedWhileEditing", ed.frame.file.basename));
     }
     this.onStructureChange(file);
   }
-  onStructureChange(file) {
+  onStructureChange(file: TAbstractFile): void {
     if (!this.app.workspace.layoutReady) return;
     if (file instanceof TFile && file.extension !== "md") return;
     this.scheduleReorder();
   }
-  scheduleReorder() {
+  scheduleReorder(): void {
     if (this.reorderTimer) window.clearTimeout(this.reorderTimer);
     this.reorderTimer = window.setTimeout(() => {
       this.reorderTimer = null;
@@ -875,7 +979,7 @@ export const StriderView = class extends ItemView {
     }, 200);
   }
   /** Basis for computing the order. Within a single folder, keep the folder the view started in. */
-  scopeBase() {
+  scopeBase(): OrderBase | null {
     if (!this.effectiveCrossFolders && this.scopeFolder) {
       const fo = this.scopeFolder;
       const alive = fo === this.app.vault.getRoot() || this.app.vault.getAbstractFileByPath(fo.path) === fo;
@@ -885,14 +989,14 @@ export const StriderView = class extends ItemView {
     return base?.file ?? this.frames[0]?.file ?? null;
   }
   /** Recompute the order and rebuild around the note at the centre of the view. */
-  async reorder() {
+  async reorder(): Promise<void> {
     if (!this.started || !this.frames.length) return;
     if (this.reordering) {
       this.reorderQueued = true;
       return;
     }
     this.reordering = true;
-    let res = null;
+    let res: { restart?: string; changed?: boolean } | null = null;
     try {
       res = await this.reorderCore();
     } finally {
@@ -908,7 +1012,7 @@ export const StriderView = class extends ItemView {
       this.scheduleReorder();
     }
   }
-  async reorderCore() {
+  async reorderCore(): Promise<{ restart?: string; changed?: boolean } | null> {
     const gen = this.startGen;
     const base = this.scopeBase();
     if (!base) return null;
@@ -922,16 +1026,17 @@ export const StriderView = class extends ItemView {
     }
     this.order = newOrder;
     this.captureAnchor();
-    let anchorFrame = this.anchor?.frame ?? this.current;
-    let bi = this.frames.indexOf(anchorFrame);
-    if (bi < 0 || !newOrder.includes(anchorFrame.file)) {
+    let anchorFrame: Frame | null = this.anchor?.frame ?? this.current;
+    let bi = anchorFrame ? this.frames.indexOf(anchorFrame) : -1;
+    if (!anchorFrame || bi < 0 || !newOrder.includes(anchorFrame.file)) {
       anchorFrame = null;
       const old = this.frames;
       const c = Math.max(0, bi);
       for (let d = 0; d < old.length && !anchorFrame; d++) {
         for (const j of [c - d, c + d]) {
-          if (old[j] && newOrder.includes(old[j].file)) {
-            anchorFrame = old[j];
+          const o = old[j] as Frame | undefined;
+          if (o && newOrder.includes(o.file)) {
+            anchorFrame = o;
             break;
           }
         }
@@ -966,7 +1071,7 @@ export const StriderView = class extends ItemView {
       await this.forceExitEdit("out of range after reorder");
       if (gen !== this.startGen) return null;
     }
-    const fresh = [];
+    const fresh: Frame[] = [];
     const next = slice.map((file) => {
       const ex = byFile.get(file);
       if (ex && ex.state !== "destroyed") return ex;
@@ -983,8 +1088,8 @@ export const StriderView = class extends ItemView {
     const inPlace = cur.length === next.length && next.every((f, i) => cur[i] === f.el);
     if (!inPlace) {
       const pivot = this.editing && keepSet.has(this.editing.frame) ? this.editing.frame : anchorFrame;
-      const pi = next.indexOf(pivot);
-      for (let i = 0; i < pi; i++) this.framesEl.insertBefore(next[i].el, pivot.el);
+      const pi = pivot ? next.indexOf(pivot) : -1;
+      if (pivot) for (let i = 0; i < pi; i++) this.framesEl.insertBefore(next[i].el, pivot.el);
       for (let i = pi + 1; i < next.length; i++) this.framesEl.appendChild(next[i].el);
     }
     this.frames = next;
@@ -999,7 +1104,7 @@ export const StriderView = class extends ItemView {
     return { changed: true };
   }
   // ---------- Navigation ----------
-  scrollToFrame(f, smooth = true) {
+  scrollToFrame(f: Frame, smooth = true): void {
     const top = this.scroller.scrollTop + this.frameTop(f);
     if (smooth) {
       this.smoothScrolling = true;
@@ -1017,15 +1122,15 @@ export const StriderView = class extends ItemView {
     }
   }
   /** Programmatic scroll; re-captures the anchor immediately. */
-  scrollByPx(dy) {
+  scrollByPx(dy: number): void {
     this.smoothScrolling = false;
     this.scroller.scrollTop += dy;
     this.captureAnchor();
   }
-  async moveBy(dir) {
+  async moveBy(dir: number): Promise<void> {
     if (!this.current) return;
     const i = this.frames.indexOf(this.current);
-    let t = this.frames[i + dir];
+    let t = this.frames[i + dir] as Frame | undefined;
     if (!t) {
       const nextFile = this.neighbor(this.current.file, dir);
       if (nextFile) {
@@ -1035,12 +1140,12 @@ export const StriderView = class extends ItemView {
     }
     if (t) this.scrollToFrame(t);
   }
-  async refresh() {
+  async refresh(): Promise<void> {
     if (!this.effectiveCrossFolders && this.current) this.scopeFolder = this.current.file.parent ?? this.app.vault.getRoot();
     this.updateAllHeaders();
     for (const f of this.frames) if (f.state === "rendered") await this.renderFrame(f);
     await this.reorder();
     this.manageRendering();
   }
-};
+}
 

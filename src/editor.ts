@@ -1,0 +1,274 @@
+import { App, Component, Editor, MarkdownFileInfo, Scope, TFile, Workspace, WorkspaceLeaf } from "obsidian";
+import { Extension, Prec } from "@codemirror/state";
+import { EditorView, ViewUpdate, keymap as cmKeymap } from "@codemirror/view";
+import { around } from "monkey-around";
+import { isNode, markdownEmbedFactory, vaultConfig } from "./internals";
+
+/*
+ * The in-place editor reuses Obsidian's embedded Markdown editor, which is not part of the public API.
+ * The way the editor class is obtained follows "Embeddable CM Markdown Editor" by Fevol and mgmeyers (MIT):
+ * https://gist.github.com/Fevol/caa478ce303e69eabede7b12b2323838
+ * If it cannot be created, FallbackEditor (a plain textarea) is used instead.
+ */
+
+export interface EditorOptions {
+  file: TFile;
+  leaf?: WorkspaceLeaf | null;
+  value?: string;
+  onChange?: (editor: NoteEditor) => void;
+  onEscape?: (editor: NoteEditor) => void;
+}
+
+/** What the continuous view needs from an in-place editor. */
+interface NoteEditorApi {
+  currentText(): string;
+  setText(text: string): void;
+  focus(): void;
+  /** Place the cursor at the clicked point, or at fallbackPos if the point cannot be resolved. */
+  placeCursor(x: number, y: number, fallbackPos?: number): void;
+  destroy(): void;
+}
+
+export interface EmbeddedNoteEditor extends Component, NoteEditorApi {
+  kind: "embedded";
+  editor: Editor & { cm: EditorView };
+}
+
+export type NoteEditor = EmbeddedNoteEditor | FallbackEditor;
+
+/** Editors currently alive, so they can be disposed of when the plugin unloads. */
+export const liveEditors = new Set<NoteEditor>();
+
+/** The internal editor base class (not public API). Only the members Page Strider uses are declared. */
+interface MarkdownEditorBase extends Component {
+  app: App;
+  containerEl: HTMLElement;
+  editor: Editor & { cm: EditorView };
+  activeCM?: EditorView;
+  owner: MarkdownFileInfo & { editMode?: unknown; editor?: Editor; file: TFile | null };
+  _loaded: boolean;
+  set(text: string, clear?: boolean): void;
+  onUpdate(update: ViewUpdate, changed: boolean): void;
+  buildLocalExtensions(): Extension[];
+  destroy(): void;
+}
+type MarkdownEditorBaseClass = new (
+  app: App,
+  container: HTMLElement,
+  options: { app: App; file: TFile; onMarkdownScroll: () => void; getMode: () => string }
+) => MarkdownEditorBase;
+
+function resolveEditorBase(app: App): unknown {
+  const factory = markdownEmbedFactory(app);
+  if (!factory) throw new Error("Markdown embed factory not found");
+  const widget = factory({ app, containerEl: createDiv() }, null, "");
+  widget.editable = true;
+  widget.showEditor();
+  const proto: unknown = Object.getPrototypeOf(Object.getPrototypeOf(widget.editMode));
+  widget.unload();
+  return proto && typeof proto === "object" ? (proto as { constructor?: unknown }).constructor : undefined;
+}
+
+export type EmbeddedEditorClass = new (app: App, container: HTMLElement, opts: EditorOptions) => EmbeddedNoteEditor;
+
+let EmbeddedClass: EmbeddedEditorClass | null = null;
+
+export function getEmbeddedEditorClass(app: App): EmbeddedEditorClass {
+  if (EmbeddedClass) return EmbeddedClass;
+  const resolved = resolveEditorBase(app);
+  if (typeof resolved !== "function") throw new Error("Editor base class not found");
+  const Base = resolved as MarkdownEditorBaseClass;
+
+  class EmbeddedEditor extends Base implements EmbeddedNoteEditor {
+    declare kind: "embedded";
+    declare opts: EditorOptions;
+    declare scopePushed: boolean;
+    declare psScope: Scope;
+    declare psDestroyed: boolean;
+    declare onFocusIn: () => void;
+    declare onFocusOut: (e: FocusEvent) => void;
+
+    constructor(app2: App, container: HTMLElement, opts: EditorOptions) {
+      super(app2, container, {
+        app: app2,
+        file: opts.file,
+        onMarkdownScroll: () => {
+        },
+        getMode: () => "source",
+      });
+      this.kind = "embedded";
+      this.opts = opts;
+      this.scopePushed = false;
+      this.psDestroyed = false;
+      this.psScope = new Scope(app2.scope);
+      this.psScope.register(["Mod"], "Enter", () => true);
+      this.owner.editMode = this;
+      this.owner.editor = this.editor;
+      this.owner.file = opts.file;
+      this.set(opts.value ?? "");
+      const editorHasFocus = () => !!(this.editor?.cm?.hasFocus || this.activeCM?.hasFocus);
+      // Keep focus in this editor when Obsidian activates its own leaf without focus (setActiveLeaf(leaf, { focus: false })).
+      const ws = app2.workspace as unknown as { setActiveLeaf: (this: Workspace, leaf: unknown, ...rest: unknown[]) => void };
+      this.register(
+        around(ws, {
+          setActiveLeaf: (old) => function(this: Workspace, leaf: unknown, ...rest: unknown[]) {
+            const params = rest[0];
+            const focusFalse = !!params && typeof params === "object" && (params as { focus?: unknown }).focus === false;
+            const sameLeaf = opts.leaf && leaf === opts.leaf;
+            if (editorHasFocus() && sameLeaf && focusFalse) return;
+            old.call(this, leaf, ...rest);
+          },
+        })
+      );
+      const contentDOM = this.editor.cm.contentDOM;
+      this.onFocusIn = () => {
+        if (!this.scopePushed) {
+          app2.keymap.pushScope(this.psScope);
+          this.scopePushed = true;
+        }
+        app2.workspace.activeEditor = this.owner;
+      };
+      this.onFocusOut = (e: FocusEvent) => {
+        const next = e.relatedTarget;
+        if (isNode(next) && contentDOM.contains(next)) return;
+        this.popKeyScope();
+      };
+      contentDOM.addEventListener("focusin", this.onFocusIn);
+      contentDOM.addEventListener("focusout", this.onFocusOut);
+      liveEditors.add(this);
+    }
+    popKeyScope(): void {
+      if (this.scopePushed) {
+        this.app.keymap.popScope(this.psScope);
+        this.scopePushed = false;
+      }
+    }
+    currentText(): string {
+      return this.editor.cm.state.doc.toString();
+    }
+    setText(text: string): void {
+      const cm = this.editor.cm;
+      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: text } });
+    }
+    focus(): void {
+      this.editor.focus();
+    }
+    placeCursor(x: number, y: number, fallbackPos?: number): void {
+      const cm = this.editor.cm;
+      let pos: number | null = null;
+      if (x >= 0 && y >= 0) {
+        try {
+          pos = cm.posAtCoords({ x, y }, false);
+        } catch {
+          pos = null;
+        }
+      }
+      if (pos == null) pos = Math.min(fallbackPos ?? 0, cm.state.doc.length);
+      cm.dispatch({ selection: { anchor: pos } });
+    }
+    override onUpdate(update: ViewUpdate, changed: boolean): void {
+      super.onUpdate(update, changed);
+      if (changed) this.opts?.onChange?.(this);
+    }
+    override buildLocalExtensions(): Extension[] {
+      const exts = super.buildLocalExtensions();
+      exts.push(
+        Prec.highest(
+          cmKeymap.of([
+            {
+              key: "Escape",
+              run: (view: EditorView) => {
+                if (view?.composing || view?.compositionStarted) return false;
+                if (this.app && vaultConfig(this.app, "vimMode")) return false;
+                this.opts?.onEscape?.(this);
+                return true;
+              },
+            },
+          ])
+        )
+      );
+      return exts;
+    }
+    override destroy(): void {
+      if (this.psDestroyed) return;
+      this.psDestroyed = true;
+      const contentDOM = this.editor?.cm?.contentDOM;
+      if (contentDOM) {
+        contentDOM.removeEventListener("focusin", this.onFocusIn);
+        contentDOM.removeEventListener("focusout", this.onFocusOut);
+      }
+      if (this._loaded) this.unload();
+      this.popKeyScope();
+      if (this.app.workspace.activeEditor === this.owner) this.app.workspace.activeEditor = null;
+      this.containerEl.empty();
+      super.destroy();
+      liveEditors.delete(this);
+    }
+    override onunload(): void {
+      super.onunload();
+      this.destroy();
+    }
+  }
+  EmbeddedClass = EmbeddedEditor;
+  return EmbeddedClass;
+}
+
+export class FallbackEditor extends Component implements NoteEditorApi {
+  kind = "fallback" as const;
+  app: App;
+  opts: EditorOptions;
+  containerEl: HTMLElement;
+  ta: HTMLTextAreaElement;
+
+  constructor(app: App, container: HTMLElement, opts: EditorOptions) {
+    super();
+    this.app = app;
+    this.opts = opts;
+    this.containerEl = container;
+    this.ta = container.createEl("textarea", { cls: "ps-fallback-editor" });
+    this.ta.value = opts.value ?? "";
+    this.ta.spellcheck = false;
+    // The textarea grows with its content through CSS (field-sizing: content).
+    this.ta.addEventListener("input", () => {
+      this.opts?.onChange?.(this);
+    });
+    this.ta.addEventListener("keydown", (e) => {
+      // During IME composition Chromium reports key "Process", so only a real Esc matches.
+      if (e.key === "Escape" && !e.isComposing) {
+        e.preventDefault();
+        this.opts?.onEscape?.(this);
+      }
+    });
+    liveEditors.add(this);
+  }
+  currentText(): string {
+    return this.ta.value;
+  }
+  setText(text: string): void {
+    this.ta.value = text;
+    this.ta.dispatchEvent(new Event("input"));
+  }
+  focus(): void {
+    this.ta.focus({ preventScroll: true });
+  }
+  placeCursor(_x: number, _y: number, fallbackPos?: number): void {
+    const p = Math.min(fallbackPos ?? 0, this.ta.value.length);
+    this.ta.setSelectionRange(p, p);
+  }
+  destroy(): void {
+    this.unload();
+  }
+  override onunload(): void {
+    this.containerEl.empty();
+    liveEditors.delete(this);
+  }
+}
+
+export function diagnoseEmbeddedEditor(app: App): { ok: true } | { ok: false; error: string } {
+  try {
+    getEmbeddedEditorClass(app);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}

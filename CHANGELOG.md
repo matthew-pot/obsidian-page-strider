@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.3
+
+- Changed: settings are now also defined through Obsidian's declarative settings API, so on Obsidian 1.13.0 and later they appear in the settings search. Earlier versions show the same settings tab as before.
+- Changed: the source is now TypeScript with strict type checking. Obsidian's non-public members that Page Strider uses are accessed in one place, and each access checks that the member exists. Behavior is unchanged.
+- Changed: saved settings are read key by key, and a value of the wrong type falls back to its default.
+
 ## 1.0.2
 
 - Changed: the plugin declares its own `settings` property, so it no longer relies on `Plugin.settings`, which only exists from Obsidian 1.13.0. This resolves the community directory's minimum-version check.

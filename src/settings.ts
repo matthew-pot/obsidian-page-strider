@@ -1,0 +1,175 @@
+import { App, PluginSettingTab, Setting, SettingDefinitionItem, SliderComponent, requireApiVersion } from "obsidian";
+import type PageStrider from "./main";
+import { t } from "./i18n";
+
+export interface StriderSettings {
+  /** Open notes in continuous view automatically (on by default) */
+  autoOpen: boolean;
+  /** Reading range: stay in the folder or continue into the next */
+  crossFolders: boolean;
+  /** Preload distance, in screen heights */
+  prefetchScreens: number;
+  /** Notes kept rendered on each side of the current one */
+  keepRendered: number;
+  /** Show note titles */
+  showHeader: boolean;
+  /** Show frontmatter */
+  showFrontmatter: boolean;
+  /** Stop editing when the note scrolls far off screen */
+  autoExitOffscreen: boolean;
+  /** Large note threshold, in characters */
+  largeNoteChars: number;
+}
+
+export const DEFAULT_SETTINGS: StriderSettings = {
+  autoOpen: true,
+  crossFolders: false,
+  prefetchScreens: 1,
+  keepRendered: 3,
+  showHeader: true,
+  showFrontmatter: false,
+  autoExitOffscreen: true,
+  largeNoteChars: 5e4,
+};
+
+/** Merges saved data over the defaults, keeping only known keys whose type matches. */
+export function mergeSettings(data: unknown): StriderSettings {
+  const out: StriderSettings = { ...DEFAULT_SETTINGS };
+  if (!data || typeof data !== "object") return out;
+  const src = data as Record<string, unknown>;
+  const target = out as unknown as Record<string, unknown>;
+  for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof StriderSettings)[]) {
+    if (typeof src[key] === typeof DEFAULT_SETTINGS[key]) target[key] = src[key];
+  }
+  return out;
+}
+
+/**
+ * From Obsidian 1.13.0 a slider always shows its value next to it, and setDynamicTooltip() is deprecated.
+ * Earlier versions show the value only through that tooltip, so it is still turned on there.
+ */
+function showSliderValue(sl: SliderComponent): SliderComponent {
+  if (!requireApiVersion("1.13.0")) {
+    const legacy = sl as unknown as { setDynamicTooltip?: () => unknown };
+    legacy.setDynamicTooltip?.();
+  }
+  return sl;
+}
+
+interface SettingRow {
+  name: string;
+  desc?: string;
+  build: (setting: Setting) => void;
+}
+
+export class StriderSettingTab extends PluginSettingTab {
+  plugin: PageStrider;
+
+  constructor(app: App, plugin: PageStrider) {
+    super(app, plugin);
+    this.plugin = plugin;
+  }
+
+  /** The settings, shared by the declarative API (1.13.0 and later) and display() (earlier versions). */
+  private rows(): SettingRow[] {
+    const s = this.plugin.settings;
+    const save = async () => {
+      await this.plugin.saveSettings();
+      this.plugin.refreshViews();
+    };
+    return [
+      {
+        name: t("setAutoOpenName"),
+        desc: t("setAutoOpenDesc"),
+        build: (setting) => setting.addToggle((tg) => tg.setValue(s.autoOpen).onChange(async (v) => {
+          s.autoOpen = v;
+          await save();
+          if (v) this.plugin.convertAllMarkdownLeaves();
+        })),
+      },
+      {
+        name: t("setScopeName"),
+        desc: t("setScopeDesc"),
+        build: (setting) => setting.addDropdown((d) => d
+          .addOption("same", t("setScopeSame"))
+          .addOption("cross", t("setScopeCross"))
+          .setValue(s.crossFolders ? "cross" : "same")
+          .onChange(async (v) => {
+            s.crossFolders = v === "cross";
+            await save();
+          })),
+      },
+      {
+        name: t("setPrefetchName"),
+        desc: t("setPrefetchDesc"),
+        build: (setting) => setting.addSlider((sl) => showSliderValue(sl.setLimits(0.5, 4, 0.5).setValue(s.prefetchScreens)).onChange(async (v) => {
+          s.prefetchScreens = v;
+          await save();
+        })),
+      },
+      {
+        name: t("setKeepName"),
+        desc: t("setKeepDesc"),
+        build: (setting) => setting.addSlider((sl) => showSliderValue(sl.setLimits(1, 10, 1).setValue(s.keepRendered)).onChange(async (v) => {
+          s.keepRendered = v;
+          await save();
+        })),
+      },
+      {
+        name: t("setHeaderName"),
+        build: (setting) => setting.addToggle((tg) => tg.setValue(s.showHeader).onChange(async (v) => {
+          s.showHeader = v;
+          await save();
+        })),
+      },
+      {
+        name: t("setFrontmatterName"),
+        build: (setting) => setting.addToggle((tg) => tg.setValue(s.showFrontmatter).onChange(async (v) => {
+          s.showFrontmatter = v;
+          await save();
+        })),
+      },
+      {
+        name: t("setAutoExitName"),
+        desc: t("setAutoExitDesc"),
+        build: (setting) => setting.addToggle((tg) => tg.setValue(s.autoExitOffscreen).onChange(async (v) => {
+          s.autoExitOffscreen = v;
+          await save();
+        })),
+      },
+      {
+        name: t("setLargeName"),
+        desc: t("setLargeDesc"),
+        build: (setting) => setting.addText((tx) => tx.setValue(String(s.largeNoteChars)).onChange(async (v) => {
+          const n = parseInt(v, 10);
+          if (Number.isFinite(n) && n >= 1e3) {
+            s.largeNoteChars = n;
+            await save();
+          }
+        })),
+      },
+    ];
+  }
+
+  private static applyRow(setting: Setting, row: SettingRow): void {
+    setting.setName(row.name);
+    if (row.desc) setting.setDesc(row.desc);
+    row.build(setting);
+  }
+
+  /** Obsidian 1.13.0 and later: settings rendered declaratively and indexed for settings search. */
+  override getSettingDefinitions(): SettingDefinitionItem[] {
+    return this.rows().map((row) => ({
+      name: row.name,
+      desc: row.desc,
+      render: (setting: Setting) => StriderSettingTab.applyRow(setting, row),
+    }));
+  }
+
+  /** Obsidian before 1.13.0, where getSettingDefinitions() is not called. */
+  override display(): void {
+    const { containerEl } = this;
+    containerEl.empty();
+    for (const row of this.rows()) StriderSettingTab.applyRow(new Setting(containerEl), row);
+  }
+}
