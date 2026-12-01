@@ -37,7 +37,8 @@ The source is in `src/`:
 | `editor.ts` | The in-place editor (Obsidian's embedded editor, with a plain-text fallback) |
 | `order.ts` | Reading order from the file explorer |
 | `settings.ts` | Settings tab and defaults |
-| `i18n.ts` | English and Japanese interface strings |
+| `i18n.ts` | Interface language selection |
+| `locales/` | Interface strings, one file per language (`en.ts` defines the keys) |
 | `selftest.ts` | The self-test command |
 | `internals.ts` | Typed access to the parts of Obsidian that are not public API |
 
@@ -47,7 +48,8 @@ To try a build, copy `main.js`, `manifest.json` and `styles.css` into a test vau
 
 - Keep each pull request to one change, and describe what it changes and why.
 - Run `npm run lint`, `npm run check` and `npm run build` before submitting, and run the self-test in Obsidian.
-- New interface text needs both an English and a Japanese string in `src/i18n.ts`. If you don't write Japanese, add the English string and say so in the pull request.
+- New interface text needs an entry in every file in `src/locales/`; `npm run check` fails if one is missing. For languages you don't write, copy the English text and say so in the pull request.
+- Corrections to a translation are welcome as their own pull request.
 - Add a line to `CHANGELOG.md` under a heading for the next version.
 
 Releases are made by the maintainer. Publishing a GitHub release builds the plugin, attaches the files and creates artifact attestations automatically.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.4
+
+- Added: the interface is now available in Chinese (Simplified and Traditional), French, German, Indonesian, Italian, Korean, Portuguese (Brazil), Russian, Spanish, Turkish, Ukrainian and Vietnamese, in addition to English and Japanese. Page Strider follows Obsidian's language setting; Portuguese (Portugal) uses the Brazilian Portuguese text, and other languages use English.
+
 ## 1.0.3
 
 - Changed: settings are now also defined through Obsidian's declarative settings API, so on Obsidian 1.13.0 and later they appear in the settings search. Earlier versions show the same settings tab as before.

@@ -66,7 +66,7 @@ None of the commands have default hotkeys. You can assign them in **Settings →
 | Stop editing when the note scrolls away | On | Save and return to reading when the edited note scrolls far off screen |
 | Large note threshold | 50,000 characters | Longer notes show only their beginning, with a button to show the rest |
 
-The interface is in English, or in Japanese when Obsidian's language is set to Japanese.
+The interface follows Obsidian's language setting. It is available in English, Chinese (Simplified and Traditional), French, German, Indonesian, Italian, Japanese, Korean, Portuguese (Brazil), Russian, Spanish, Turkish, Ukrainian and Vietnamese. Other languages show English. When Obsidian is set to Portuguese (Portugal), the Brazilian Portuguese text is shown.
 
 ## Compatibility and limitations
 
