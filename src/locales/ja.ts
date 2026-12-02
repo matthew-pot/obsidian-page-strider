@@ -4,6 +4,7 @@ export const ja: Strings = {
   pluginName: "Page Strider",
   continuousSuffix: (name: string) => `${name}（連続表示）`,
   switchToNormal: "通常の表示に切り替える",
+  doneEditing: "編集を終了",
   toggleView: "連続表示と通常の表示を切り替える",
   openFromCurrent: "このノートから連続表示（新しいタブ）",
   nextNote: "次のノートへ",

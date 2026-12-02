@@ -4,6 +4,7 @@ export const tr: Strings = {
   pluginName: "Page Strider",
   continuousSuffix: (name: string) => `${name} (sürekli)`,
   switchToNormal: "Normal görünüme geç",
+  doneEditing: "Düzenlemeyi bitir",
   toggleView: "Sürekli ve normal görünüm arasında geçiş yap",
   openFromCurrent: "Bu nottan başlayarak sürekli görünümü yeni sekmede aç",
   nextNote: "Sonraki nota git",

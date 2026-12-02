@@ -4,6 +4,7 @@ export const ru: Strings = {
   pluginName: "Page Strider",
   continuousSuffix: (name: string) => `${name} (непрерывно)`,
   switchToNormal: "Переключиться на обычный вид",
+  doneEditing: "Завершить редактирование",
   toggleView: "Переключить непрерывный и обычный вид",
   openFromCurrent: "Открыть непрерывный вид с этой заметки в новой вкладке",
   nextNote: "К следующей заметке",

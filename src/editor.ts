@@ -26,6 +26,8 @@ interface NoteEditorApi {
   focus(): void;
   /** Place the cursor at the clicked point, or at fallbackPos if the point cannot be resolved. */
   placeCursor(x: number, y: number, fallbackPos?: number): void;
+  /** Scroll the cursor into view (used when the soft keyboard shrinks the view). */
+  revealCursor(): void;
   destroy(): void;
 }
 
@@ -166,6 +168,11 @@ export function getEmbeddedEditorClass(app: App): EmbeddedEditorClass {
       if (pos == null) pos = Math.min(fallbackPos ?? 0, cm.state.doc.length);
       cm.dispatch({ selection: { anchor: pos } });
     }
+    revealCursor(): void {
+      const cm = this.editor.cm;
+      if (!cm.hasFocus) return;
+      cm.dispatch({ effects: EditorView.scrollIntoView(cm.state.selection.main.head, { y: "nearest", yMargin: 24 }) });
+    }
     override onUpdate(update: ViewUpdate, changed: boolean): void {
       super.onUpdate(update, changed);
       if (changed) this.opts?.onChange?.(this);
@@ -219,6 +226,7 @@ export class FallbackEditor extends Component implements NoteEditorApi {
   opts: EditorOptions;
   containerEl: HTMLElement;
   ta: HTMLTextAreaElement;
+  autosize: boolean;
 
   constructor(app: App, container: HTMLElement, opts: EditorOptions) {
     super();
@@ -228,10 +236,17 @@ export class FallbackEditor extends Component implements NoteEditorApi {
     this.ta = container.createEl("textarea", { cls: "ps-fallback-editor" });
     this.ta.value = opts.value ?? "";
     this.ta.spellcheck = false;
-    // The textarea grows with its content through CSS (field-sizing: content).
+    // The textarea grows with its content through CSS (field-sizing: content). Where that is not
+    // supported (Safari, so the iOS app), its height is set from the content instead.
+    this.autosize = typeof CSS !== "undefined" && typeof CSS.supports === "function" && !CSS.supports("field-sizing", "content");
     this.ta.addEventListener("input", () => {
+      this.fit();
       this.opts?.onChange?.(this);
     });
+    if (this.autosize) {
+      this.ta.addClass("ps-autosize");
+      window.requestAnimationFrame(() => this.fit());
+    }
     this.ta.addEventListener("keydown", (e) => {
       // During IME composition Chromium reports key "Process", so only a real Esc matches.
       if (e.key === "Escape" && !e.isComposing) {
@@ -248,8 +263,16 @@ export class FallbackEditor extends Component implements NoteEditorApi {
     this.ta.value = text;
     this.ta.dispatchEvent(new Event("input"));
   }
+  fit(): void {
+    if (!this.autosize) return;
+    this.ta.setCssProps({ "--ps-fallback-height": "auto" });
+    this.ta.setCssProps({ "--ps-fallback-height": `${this.ta.scrollHeight}px` });
+  }
   focus(): void {
     this.ta.focus({ preventScroll: true });
+  }
+  revealCursor(): void {
+    // The browser keeps the caret of a focused textarea visible by itself.
   }
   placeCursor(_x: number, _y: number, fallbackPos?: number): void {
     const p = Math.min(fallbackPos ?? 0, this.ta.value.length);

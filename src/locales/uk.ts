@@ -4,6 +4,7 @@ export const uk: Strings = {
   pluginName: "Page Strider",
   continuousSuffix: (name: string) => `${name} (безперервно)`,
   switchToNormal: "Перейти до звичайного перегляду",
+  doneEditing: "Завершити редагування",
   toggleView: "Перемкнути безперервний і звичайний перегляд",
   openFromCurrent: "Відкрити безперервний перегляд із цієї нотатки в новій вкладці",
   nextNote: "До наступної нотатки",

@@ -4,6 +4,7 @@ export const ptBR: Strings = {
   pluginName: "Page Strider",
   continuousSuffix: (name: string) => `${name} (contínuo)`,
   switchToNormal: "Mudar para a visualização normal",
+  doneEditing: "Concluir edição",
   toggleView: "Alternar entre visualização contínua e normal",
   openFromCurrent: "Abrir a visualização contínua a partir desta nota em uma nova aba",
   nextNote: "Ir para a próxima nota",

@@ -3,6 +3,7 @@ export const en = {
   pluginName: "Page Strider",
   continuousSuffix: (name: string) => `${name} (continuous)`,
   switchToNormal: "Switch to normal view",
+  doneEditing: "Done editing",
   toggleView: "Toggle continuous and normal view",
   openFromCurrent: "Open continuous view from this note in a new tab",
   nextNote: "Go to next note",

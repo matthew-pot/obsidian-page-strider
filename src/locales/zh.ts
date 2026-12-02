@@ -5,6 +5,7 @@ export const zh: Strings = {
   pluginName: "Page Strider",
   continuousSuffix: (name: string) => `${name}（连续视图）`,
   switchToNormal: "切换到普通视图",
+  doneEditing: "完成编辑",
   toggleView: "在连续视图和普通视图之间切换",
   openFromCurrent: "从此笔记开始在新标签页中打开连续视图",
   nextNote: "转到下一篇笔记",

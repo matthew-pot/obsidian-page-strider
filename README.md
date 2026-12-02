@@ -42,6 +42,10 @@ Newly created notes open in the normal view so you can type the title right away
 | Right-click a folder → **Open folder in continuous view** | Starts from the first note in the folder |
 | Right-click a note → **Open continuous view from this note** | Starts from that note in a new tab |
 
+### On mobile
+
+Page Strider works in the Obsidian app on iOS, iPadOS and Android. Tap a note's text to edit it; the keyboard opens at the point you tapped. There is no `Esc` key, so while you edit, a check mark button appears at the top of the view: tap it, or tap outside the note, to return to reading. Tap a note's title to open it in a normal tab, and long-press a folder or note in the file explorer for the menu items above.
+
 ### Commands
 
 None of the commands have default hotkeys. You can assign them in **Settings → Hotkeys**.
@@ -70,7 +74,7 @@ The interface follows Obsidian's language setting. It is available in English, C
 
 ## Compatibility and limitations
 
-- **Desktop only.** Page Strider has not been tested on mobile.
+- **Mobile.** Mobile support is new in 1.1.0. On iOS, inserting the previous note while a fast upward scroll is still coasting can stop the scroll; scroll again to continue. If you find other problems on a phone or tablet, please report them with the diagnostic report.
 - **Private APIs.** Obsidian has no public API for three things Page Strider needs, so it relies on internal APIs for them:
   - reading the file explorer's sort order
   - creating the embedded editor used for editing in place

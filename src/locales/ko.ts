@@ -4,6 +4,7 @@ export const ko: Strings = {
   pluginName: "Page Strider",
   continuousSuffix: (name: string) => `${name} (연속 보기)`,
   switchToNormal: "일반 보기로 전환",
+  doneEditing: "편집 끝내기",
   toggleView: "연속 보기와 일반 보기 전환",
   openFromCurrent: "이 노트부터 새 탭에서 연속 보기로 열기",
   nextNote: "다음 노트로 이동",

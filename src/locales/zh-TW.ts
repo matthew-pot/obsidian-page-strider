@@ -5,6 +5,7 @@ export const zhTW: Strings = {
   pluginName: "Page Strider",
   continuousSuffix: (name: string) => `${name}（連續檢視）`,
   switchToNormal: "切換到一般檢視",
+  doneEditing: "完成編輯",
   toggleView: "在連續檢視與一般檢視之間切換",
   openFromCurrent: "從此筆記開始在新分頁中開啟連續檢視",
   nextNote: "前往下一則筆記",

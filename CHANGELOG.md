@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0
+
+- Added: mobile support (iOS, iPadOS and Android). The plugin is no longer desktop only.
+- Added: on mobile, tapping a note's text opens the soft keyboard right away, and a check mark button in the view header ends editing, since there is no `Esc` key.
+- Changed: when the soft keyboard (or any resize) shrinks the view while editing on mobile, the cursor is scrolled back into view.
+- Changed: pulling down at the top of the page on a touch screen loads the previous note, as scrolling up with a mouse wheel already did.
+- Changed: link hover previews are skipped on touch screens, and a note title no longer stays highlighted after a tap.
+- Changed: the plain-text fallback editor grows with its content on iOS too, where CSS `field-sizing` is not available.
+
 ## 1.0.5
 
 - Changed: the settings tab no longer returns a value from callbacks where Obsidian expects none (`Setting` is thenable, so returning it looked like a Promise). This resolves the community scorecard warning "Promise-returning function provided to property where a void return was expected". Behavior is unchanged.

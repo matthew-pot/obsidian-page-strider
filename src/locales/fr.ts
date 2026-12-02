@@ -5,6 +5,7 @@ export const fr: Strings = {
   pluginName: "Page Strider",
   continuousSuffix: (name: string) => `${name} (continu)`,
   switchToNormal: "Passer à l'affichage normal",
+  doneEditing: "Terminer la modification",
   toggleView: "Basculer entre l'affichage continu et l'affichage normal",
   openFromCurrent: "Ouvrir l'affichage continu à partir de cette note dans un nouvel onglet",
   nextNote: "Aller à la note suivante",

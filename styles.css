@@ -21,7 +21,10 @@
 .ps-frame.ps-placeholder { height: var(--ps-placeholder-height, auto); }
 .ps-frame-header { margin-bottom: 8px; }
 .ps-frame-title { cursor: pointer; }
-.ps-frame-title:hover { color: var(--text-accent); }
+/* Only where a real pointer can hover; on touch screens the hover color would stick after a tap. */
+@media (hover: hover) {
+  .ps-frame-title:hover { color: var(--text-accent); }
+}
 .ps-frame-folder {
   font-size: var(--font-ui-smaller);
   color: var(--text-muted);
@@ -56,4 +59,18 @@
   box-shadow: none;
   padding: 0;
   field-sizing: content; /* grow with the text */
+}
+.ps-fallback-editor.ps-autosize { height: var(--ps-fallback-height, auto); }
+/* Hidden field that keeps the soft keyboard open while the in-place editor is created (mobile). */
+.ps-keyboard-primer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  font-size: 16px; /* below 16px, iOS zooms in on focus */
+  pointer-events: none;
 }

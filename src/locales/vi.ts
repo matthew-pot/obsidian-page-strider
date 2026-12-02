@@ -4,6 +4,7 @@ export const vi: Strings = {
   pluginName: "Page Strider",
   continuousSuffix: (name: string) => `${name} (liên tục)`,
   switchToNormal: "Chuyển sang chế độ xem thường",
+  doneEditing: "Xong chỉnh sửa",
   toggleView: "Chuyển đổi giữa chế độ xem liên tục và xem thường",
   openFromCurrent: "Mở chế độ xem liên tục từ ghi chú này trong tab mới",
   nextNote: "Đến ghi chú tiếp theo",

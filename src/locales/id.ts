@@ -4,6 +4,7 @@ export const id: Strings = {
   pluginName: "Page Strider",
   continuousSuffix: (name: string) => `${name} (bersambung)`,
   switchToNormal: "Beralih ke tampilan normal",
+  doneEditing: "Selesai menyunting",
   toggleView: "Beralih antara tampilan bersambung dan normal",
   openFromCurrent: "Buka tampilan bersambung dari catatan ini di tab baru",
   nextNote: "Ke catatan berikutnya",

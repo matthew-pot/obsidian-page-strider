@@ -1,4 +1,4 @@
-import { App, Component, ItemView, Keymap, MarkdownRenderer, Modal, Notice, PaneType, TAbstractFile, TFile, TFolder, ViewStateResult, WorkspaceLeaf } from "obsidian";
+import { App, Component, ItemView, Keymap, MarkdownRenderer, Modal, Notice, PaneType, Platform, TAbstractFile, TFile, TFolder, ViewStateResult, WorkspaceLeaf } from "obsidian";
 import { EditorOptions, FallbackEditor, NoteEditor, getEmbeddedEditorClass } from "./editor";
 import { t } from "./i18n";
 import { errorMessage, isElement, isNode, openGlobalSearch, updateLeafHeader, viewTitleEl } from "./internals";
@@ -140,6 +140,10 @@ export class StriderView extends ItemView {
   declare bottomMarker: HTMLDivElement;
   declare emptyEl: HTMLDivElement;
   declare ro: ResizeObserver;
+  /** Header action that ends editing; shown on mobile, where there is no Esc key. */
+  doneEl: HTMLElement | null = null;
+  /** Hidden text field focused during a tap on mobile, so the soft keyboard opens (see primeKeyboard). */
+  keyboardPrimer: HTMLTextAreaElement | null = null;
 
   constructor(leaf: WorkspaceLeaf, plugin: PageStrider) {
     super(leaf);
@@ -255,10 +259,13 @@ export class StriderView extends ItemView {
     this.framesEl = c.createDiv({ cls: "ps-frames" });
     this.bottomMarker = c.createDiv({ cls: "ps-marker ps-marker-bottom" });
     this.emptyEl = c.createDiv({ cls: "ps-empty" });
-    this.ro = new ResizeObserver(() => {
+    this.ro = new ResizeObserver((entries) => {
       if (!this.smoothScrolling) this.restoreAnchor();
+      // On mobile the view shrinks when the soft keyboard opens; keep the cursor above the keyboard.
+      if (Platform.isMobile && this.editing && entries.some((en) => en.target === c)) this.editing.editor.revealCursor();
       this.scheduleTick();
     });
+    this.ro.observe(c);
     this.registerDomEvent(c, "scroll", () => {
       if (this.smoothScrolling) {
         if (this.smoothTimer) window.clearTimeout(this.smoothTimer);
@@ -278,12 +285,21 @@ export class StriderView extends ItemView {
         if (this.neighbor(first.file, -1)) this.scheduleTick();
       }
     }, { passive: true });
+    // Touch counterpart of the wheel handler: pulling down at the top loads the previous note.
+    this.registerDomEvent(c, "touchmove", () => {
+      if (c.scrollTop <= 1 && this.frames.length > 0) this.scheduleTick();
+    }, { passive: true });
+    // A tap also fires mousedown (but scrolling does not), so this covers tapping outside on mobile too.
     this.registerDomEvent(c, "mousedown", (e) => this.onMouseDownAnywhere(e), true);
     this.domReady = true;
   }
   override async onOpen(): Promise<void> {
     this.ensureDom();
     this.addAction("file-text", t("switchToNormal"), () => void this.plugin.toggleCurrent(this));
+    if (Platform.isMobile) {
+      this.doneEl = this.addAction("check", t("doneEditing"), () => void this.exitEdit("done button"));
+      this.syncEditingUi();
+    }
     this.registerEvent(this.app.vault.on("modify", (f) => void this.onModify(f)));
     this.registerEvent(this.app.vault.on("create", (f) => this.onStructureChange(f)));
     this.registerEvent(this.app.vault.on("rename", (f) => this.onStructureChange(f)));
@@ -308,6 +324,7 @@ export class StriderView extends ItemView {
     for (const f of this.frames) this.destroyFrame(f);
     this.frames = [];
     this.ro?.disconnect();
+    this.dropKeyboardPrimer();
     this.plugin.updateStatusBar();
   }
   computeOrder(startFile: OrderBase): TFile[] {
@@ -383,6 +400,7 @@ export class StriderView extends ItemView {
     left.modal?.close();
     left.conflict = false;
     this.editing = null;
+    this.syncEditingUi();
     this.removeChild(left.editor);
     left.editor.destroy();
     left.frame.el.removeClass("ps-is-editing");
@@ -658,6 +676,8 @@ export class StriderView extends ItemView {
   }
   // ---------- Clicks ----------
   onBodyHover(e: MouseEvent, f: Frame): void {
+    // Touch screens have no hover; a tap would only emulate one.
+    if (Platform.isMobile) return;
     const target = e.target;
     if (!isElement(target)) return;
     const a = target.closest<HTMLElement>("a.internal-link");
@@ -704,7 +724,31 @@ export class StriderView extends ItemView {
     }
     if (el.closest("button, .internal-embed, img, video, audio, iframe, .ps-more, .copy-code-button, .callout-fold")) return;
     if (window.getSelection()?.toString()) return;
-    void this.enterEdit(f, e);
+    this.primeKeyboard();
+    void this.enterEdit(f, e).finally(() => {
+      // If editing did not start, release the keyboard; otherwise enterEdit hands focus over and drops it.
+      if (this.editing?.frame !== f) this.dropKeyboardPrimer();
+    });
+  }
+  /**
+   * On iOS and Android the soft keyboard opens only when a text field is focused during the tap itself.
+   * The editor is created after an await, so focus a hidden field now; focus then moves to the editor,
+   * and the keyboard stays open.
+   */
+  primeKeyboard(): void {
+    if (!Platform.isMobile) return;
+    this.dropKeyboardPrimer();
+    const el = this.containerEl.doc.body.createEl("textarea", { cls: "ps-keyboard-primer", attr: { "aria-hidden": "true", tabindex: "-1" } });
+    el.focus({ preventScroll: true });
+    this.keyboardPrimer = el;
+  }
+  dropKeyboardPrimer(): void {
+    this.keyboardPrimer?.remove();
+    this.keyboardPrimer = null;
+  }
+  /** Shows the header action that ends editing while a note is being edited (mobile only). */
+  syncEditingUi(): void {
+    this.doneEl?.toggle(!!this.editing);
   }
   /**
    * Line in the file of a rendered task checkbox, or null if it cannot be determined safely.
@@ -812,13 +856,18 @@ export class StriderView extends ItemView {
     }
     const editor = ed;
     this.editing = { frame: f, editor: ed, timer: null, lastSaved: text, conflict: false, saving: false, saveFailed: false, modal: null };
+    this.syncEditingUi();
     this.restoreAnchor();
     const fallbackPos = splitFrontmatter(text).fm.length;
     window.requestAnimationFrame(() => {
-      if (this.editing?.editor !== editor) return;
+      if (this.editing?.editor !== editor) {
+        this.dropKeyboardPrimer();
+        return;
+      }
       this.restoreAnchor();
       editor.placeCursor(evt?.clientX ?? -1, evt?.clientY ?? -1, fallbackPos);
       editor.focus();
+      this.dropKeyboardPrimer();
     });
   }
   scheduleSave(): void {
@@ -880,6 +929,7 @@ export class StriderView extends ItemView {
     const f = ed.frame;
     if (this.isVisible(f)) this.anchor = { frame: f, offset: this.frameTop(f) };
     this.editing = null;
+    this.syncEditingUi();
     this.removeChild(ed.editor);
     ed.editor.destroy();
     f.el.removeClass("ps-is-editing");
@@ -957,6 +1007,7 @@ export class StriderView extends ItemView {
       ed.modal?.close();
       ed.conflict = false;
       this.editing = null;
+      this.syncEditingUi();
       this.removeChild(ed.editor);
       ed.editor.destroy();
       ed.frame.el.removeClass("ps-is-editing");
