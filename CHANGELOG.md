@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.5
+
+- Changed: the settings tab no longer returns a value from callbacks where Obsidian expects none (`Setting` is thenable, so returning it looked like a Promise). This resolves the community scorecard warning "Promise-returning function provided to property where a void return was expected". Behavior is unchanged.
+
 ## 1.0.4
 
 - Added: the interface is now available in Chinese (Simplified and Traditional), French, German, Indonesian, Italian, Korean, Portuguese (Brazil), Russian, Spanish, Turkish, Ukrainian and Vietnamese, in addition to English and Japanese. Page Strider follows Obsidian's language setting; Portuguese (Portugal) uses the Brazilian Portuguese text, and other languages use English.

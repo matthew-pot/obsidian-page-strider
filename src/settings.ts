@@ -81,72 +81,88 @@ export class StriderSettingTab extends PluginSettingTab {
       {
         name: t("setAutoOpenName"),
         desc: t("setAutoOpenDesc"),
-        build: (setting) => setting.addToggle((tg) => tg.setValue(s.autoOpen).onChange(async (v) => {
-          s.autoOpen = v;
-          await save();
-          if (v) this.plugin.convertAllMarkdownLeaves();
-        })),
+        build: (setting) => {
+          setting.addToggle((tg) => tg.setValue(s.autoOpen).onChange(async (v) => {
+            s.autoOpen = v;
+            await save();
+            if (v) this.plugin.convertAllMarkdownLeaves();
+          }));
+        },
       },
       {
         name: t("setScopeName"),
         desc: t("setScopeDesc"),
-        build: (setting) => setting.addDropdown((d) => d
-          .addOption("same", t("setScopeSame"))
-          .addOption("cross", t("setScopeCross"))
-          .setValue(s.crossFolders ? "cross" : "same")
-          .onChange(async (v) => {
-            s.crossFolders = v === "cross";
-            await save();
-          })),
+        build: (setting) => {
+          setting.addDropdown((d) => d
+            .addOption("same", t("setScopeSame"))
+            .addOption("cross", t("setScopeCross"))
+            .setValue(s.crossFolders ? "cross" : "same")
+            .onChange(async (v) => {
+              s.crossFolders = v === "cross";
+              await save();
+            }));
+        },
       },
       {
         name: t("setPrefetchName"),
         desc: t("setPrefetchDesc"),
-        build: (setting) => setting.addSlider((sl) => showSliderValue(sl.setLimits(0.5, 4, 0.5).setValue(s.prefetchScreens)).onChange(async (v) => {
-          s.prefetchScreens = v;
-          await save();
-        })),
+        build: (setting) => {
+          setting.addSlider((sl) => showSliderValue(sl.setLimits(0.5, 4, 0.5).setValue(s.prefetchScreens)).onChange(async (v) => {
+            s.prefetchScreens = v;
+            await save();
+          }));
+        },
       },
       {
         name: t("setKeepName"),
         desc: t("setKeepDesc"),
-        build: (setting) => setting.addSlider((sl) => showSliderValue(sl.setLimits(1, 10, 1).setValue(s.keepRendered)).onChange(async (v) => {
-          s.keepRendered = v;
-          await save();
-        })),
+        build: (setting) => {
+          setting.addSlider((sl) => showSliderValue(sl.setLimits(1, 10, 1).setValue(s.keepRendered)).onChange(async (v) => {
+            s.keepRendered = v;
+            await save();
+          }));
+        },
       },
       {
         name: t("setHeaderName"),
-        build: (setting) => setting.addToggle((tg) => tg.setValue(s.showHeader).onChange(async (v) => {
-          s.showHeader = v;
-          await save();
-        })),
+        build: (setting) => {
+          setting.addToggle((tg) => tg.setValue(s.showHeader).onChange(async (v) => {
+            s.showHeader = v;
+            await save();
+          }));
+        },
       },
       {
         name: t("setFrontmatterName"),
-        build: (setting) => setting.addToggle((tg) => tg.setValue(s.showFrontmatter).onChange(async (v) => {
-          s.showFrontmatter = v;
-          await save();
-        })),
+        build: (setting) => {
+          setting.addToggle((tg) => tg.setValue(s.showFrontmatter).onChange(async (v) => {
+            s.showFrontmatter = v;
+            await save();
+          }));
+        },
       },
       {
         name: t("setAutoExitName"),
         desc: t("setAutoExitDesc"),
-        build: (setting) => setting.addToggle((tg) => tg.setValue(s.autoExitOffscreen).onChange(async (v) => {
-          s.autoExitOffscreen = v;
-          await save();
-        })),
+        build: (setting) => {
+          setting.addToggle((tg) => tg.setValue(s.autoExitOffscreen).onChange(async (v) => {
+            s.autoExitOffscreen = v;
+            await save();
+          }));
+        },
       },
       {
         name: t("setLargeName"),
         desc: t("setLargeDesc"),
-        build: (setting) => setting.addText((tx) => tx.setValue(String(s.largeNoteChars)).onChange(async (v) => {
-          const n = parseInt(v, 10);
-          if (Number.isFinite(n) && n >= 1e3) {
-            s.largeNoteChars = n;
-            await save();
-          }
-        })),
+        build: (setting) => {
+          setting.addText((tx) => tx.setValue(String(s.largeNoteChars)).onChange(async (v) => {
+            const n = parseInt(v, 10);
+            if (Number.isFinite(n) && n >= 1e3) {
+              s.largeNoteChars = n;
+              await save();
+            }
+          }));
+        },
       },
     ];
   }
