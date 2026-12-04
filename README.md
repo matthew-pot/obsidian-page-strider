@@ -4,6 +4,8 @@ Read a folder of notes as one continuous page. As you scroll, Page Strider loads
 
 It suits notes whose order means something: daily notes, meeting notes, chapters of a draft.
 
+![Page Strider demo: opening a daily note from the file explorer, scrolling down and up as neighboring notes load, adding a task in place, and ticking it while reading](https://raw.githubusercontent.com/matthew-pot/obsidian-page-strider/main/docs/demo.gif)
+
 ## Features
 
 - **Continuous reading.** Neighboring notes load as you approach the top or bottom of the page, and distant notes are unrendered to keep memory use low.
