@@ -966,6 +966,15 @@ export class StriderView extends ItemView {
         ed.lastSaved = disk;
         return;
       }
+      if (mine === ed.lastSaved) {
+        // Nothing typed since the last save (a save may still be scheduled, but it would write the same text),
+        // so there is nothing to lose: take the new text without asking.
+        // Only the part that changed is replaced, so the cursor stays where it was (a plugin writing to the
+        // note, such as a game record after every move, would otherwise ask each time).
+        ed.lastSaved = disk;
+        ed.editor.setText(disk);
+        return;
+      }
       ed.conflict = true;
       this.plugin.log("INFO", `Note changed externally while editing (${file.basename})`);
       const modal = new ConflictModal(this.app, file, (choice) => void (async () => {

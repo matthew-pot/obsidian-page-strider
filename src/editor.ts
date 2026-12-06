@@ -19,6 +19,19 @@ export interface EditorOptions {
   onEscape?: (editor: NoteEditor) => void;
 }
 
+/**
+ * The one span that differs between two texts: replacing only it keeps the cursor, the selection and the scroll
+ * position wherever the text around them is unchanged. Null when the texts are the same.
+ */
+export function changedRange(old: string, text: string): { from: number; to: number; insert: string } | null {
+  if (old === text) return null;
+  let a = 0;
+  while (a < old.length && a < text.length && old[a] === text[a]) a++;
+  let z = 0;
+  while (z < old.length - a && z < text.length - a && old[old.length - 1 - z] === text[text.length - 1 - z]) z++;
+  return { from: a, to: old.length - z, insert: text.slice(a, text.length - z) };
+}
+
 /** What the continuous view needs from an in-place editor. */
 interface NoteEditorApi {
   currentText(): string;
@@ -150,7 +163,8 @@ export function getEmbeddedEditorClass(app: App): EmbeddedEditorClass {
     }
     setText(text: string): void {
       const cm = this.editor.cm;
-      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: text } });
+      const d = changedRange(cm.state.doc.toString(), text);
+      if (d) cm.dispatch({ changes: { from: d.from, to: d.to, insert: d.insert } });
     }
     focus(): void {
       this.editor.focus();
@@ -260,7 +274,9 @@ export class FallbackEditor extends Component implements NoteEditorApi {
     return this.ta.value;
   }
   setText(text: string): void {
-    this.ta.value = text;
+    const d = changedRange(this.ta.value, text);
+    if (!d) return;
+    this.ta.setRangeText(d.insert, d.from, d.to, "preserve");
     this.ta.dispatchEvent(new Event("input"));
   }
   fit(): void {

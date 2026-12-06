@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1
+
+- Changed: when a note being edited is changed outside the editor (by sync, another tab or another plugin) and nothing has been typed since the last save, Page Strider takes the new text without asking which version to keep. It still asks when there are unsaved edits. Before, a plugin that writes to the note repeatedly, such as a game record after every move, made it ask every time.
+- Changed: loading a note's new text replaces only the part that changed, so the cursor and scroll position stay where they were.
+
 ## 1.1.0
 
 - Added: mobile support (iOS, iPadOS and Android). The plugin is no longer desktop only.
