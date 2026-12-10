@@ -151,6 +151,8 @@ export default class PageStrider extends Plugin {
     this.leafUnpatch = null;
     this.explorerUnpatch?.();
     this.explorerUnpatch = null;
+    // Save what is being edited before the editors are disposed of (1.2.0: before, the note could be saved empty).
+    for (const v of this.getViews()) v.saveNow();
     for (const ed of [...liveEditors]) ed.destroy();
     this.recentlyCreated.clear();
   }
@@ -241,6 +243,12 @@ export default class PageStrider extends Plugin {
       this.normalLeaves.delete(leaf);
     }
     if (this.isRecentlyCreated(file)) {
+      this.normalLeaves.set(leaf, file);
+      return false;
+    }
+    // A plugin that opens a note to edit it asks for the source mode: it gets the normal view and its editor.
+    const mode = (openState?.state as { mode?: unknown } | undefined)?.mode;
+    if (mode === "source") {
       this.normalLeaves.set(leaf, file);
       return false;
     }

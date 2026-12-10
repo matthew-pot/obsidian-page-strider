@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+- Fixed: when the plugin was disabled or updated, or a tab closed, while a note was being edited, the note could be saved empty, or the last few keystrokes were lost. Obsidian disposes of the editor before the view's close handler runs; the text the editor holds is now written just before it is disposed of, and a disposed editor is never saved.
+- Added: right-clicking the note being edited shows a menu, as in the normal view: Cut, Copy, Paste and Select all, with the items other plugins add to the editor menu (for example AI actions of other plugins). On phones and tablets the system's own text menu is kept.
+- Changed: when another plugin opens a note to edit it (asking for source mode), the note opens in the normal view, where that plugin finds the editor it expects, and the tab stays normal.
+
 ## 1.1.1
 
 - Changed: when a note being edited is changed outside the editor (by sync, another tab or another plugin) and nothing has been typed since the last save, Page Strider takes the new text without asking which version to keep. It still asks when there are unsaved edits. Before, a plugin that writes to the note repeatedly, such as a game record after every move, made it ask every time.

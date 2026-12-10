@@ -1,8 +1,9 @@
-import { App, Component, Editor, MarkdownFileInfo, Scope, TFile, Workspace, WorkspaceLeaf } from "obsidian";
+import { App, Component, Editor, MarkdownFileInfo, Menu, Platform, Scope, TFile, Workspace, WorkspaceLeaf } from "obsidian";
 import { Extension, Prec } from "@codemirror/state";
 import { EditorView, ViewUpdate, keymap as cmKeymap } from "@codemirror/view";
 import { around } from "monkey-around";
 import { isNode, markdownEmbedFactory, vaultConfig } from "./internals";
+import { t } from "./i18n";
 
 /*
  * The in-place editor reuses Obsidian's embedded Markdown editor, which is not part of the public API.
@@ -17,6 +18,11 @@ export interface EditorOptions {
   value?: string;
   onChange?: (editor: NoteEditor) => void;
   onEscape?: (editor: NoteEditor) => void;
+  /**
+   * Called once, just before the editor is disposed of, with the text it holds. Obsidian disposes of a view's editor
+   * before the view's own close handler runs, so this is where unsaved text is written.
+   */
+  onDispose?: (text: string) => void;
 }
 
 /**
@@ -41,6 +47,8 @@ interface NoteEditorApi {
   placeCursor(x: number, y: number, fallbackPos?: number): void;
   /** Scroll the cursor into view (used when the soft keyboard shrinks the view). */
   revealCursor(): void;
+  /** True once the editor has been disposed of: its text is no longer the note's and must not be saved. */
+  isDestroyed(): boolean;
   destroy(): void;
 }
 
@@ -100,8 +108,10 @@ export function getEmbeddedEditorClass(app: App): EmbeddedEditorClass {
     declare scopePushed: boolean;
     declare psScope: Scope;
     declare psDestroyed: boolean;
+    declare psNotified: boolean;
     declare onFocusIn: () => void;
     declare onFocusOut: (e: FocusEvent) => void;
+    declare onContextMenu: (e: MouseEvent) => void;
 
     constructor(app2: App, container: HTMLElement, opts: EditorOptions) {
       super(app2, container, {
@@ -115,6 +125,7 @@ export function getEmbeddedEditorClass(app: App): EmbeddedEditorClass {
       this.opts = opts;
       this.scopePushed = false;
       this.psDestroyed = false;
+      this.psNotified = false;
       this.psScope = new Scope(app2.scope);
       this.psScope.register(["Mod"], "Enter", () => true);
       this.owner.editMode = this;
@@ -148,9 +159,52 @@ export function getEmbeddedEditorClass(app: App): EmbeddedEditorClass {
         if (isNode(next) && contentDOM.contains(next)) return;
         this.popKeyScope();
       };
+      // The embedded editor has no menu of its own: show one, and let other plugins add to it ("editor-menu"),
+      // as they do in the normal view. On phones and tablets the system's own text menu is kept.
+      this.onContextMenu = (e: MouseEvent) => {
+        if (Platform.isMobile) return;
+        e.preventDefault();
+        this.showMenu(e);
+      };
       contentDOM.addEventListener("focusin", this.onFocusIn);
       contentDOM.addEventListener("focusout", this.onFocusOut);
+      contentDOM.addEventListener("contextmenu", this.onContextMenu);
       liveEditors.add(this);
+    }
+    showMenu(e: MouseEvent): void {
+      const cm = this.editor.cm;
+      const ed = this.editor;
+      // Right-clicking outside the selection moves the cursor there first, as in the normal view.
+      const pos = cm.posAtCoords({ x: e.clientX, y: e.clientY });
+      const sel = cm.state.selection.main;
+      if (pos != null && (sel.empty || pos < sel.from || pos > sel.to)) cm.dispatch({ selection: { anchor: pos } });
+      const has = ed.somethingSelected();
+      const menu = new Menu();
+      menu.addItem((i) => i.setSection("clipboard").setTitle(t("menuCut")).setIcon("scissors").setDisabled(!has).onClick(() => {
+        const text = ed.getSelection();
+        void navigator.clipboard.writeText(text).then(() => {
+          ed.replaceSelection("");
+          ed.focus();
+        });
+      }));
+      menu.addItem((i) => i.setSection("clipboard").setTitle(t("menuCopy")).setIcon("copy").setDisabled(!has).onClick(() => {
+        void navigator.clipboard.writeText(ed.getSelection()).then(() => ed.focus());
+      }));
+      menu.addItem((i) => i.setSection("clipboard").setTitle(t("menuPaste")).setIcon("clipboard-paste").onClick(() => {
+        void navigator.clipboard.readText().then((text) => {
+          if (text) ed.replaceSelection(text);
+          ed.focus();
+        });
+      }));
+      menu.addItem((i) => i.setSection("selection").setTitle(t("menuSelectAll")).setIcon("text-select").onClick(() => {
+        cm.dispatch({ selection: { anchor: 0, head: cm.state.doc.length } });
+        ed.focus();
+      }));
+      this.app.workspace.trigger("editor-menu", menu, ed, this.owner);
+      menu.showAtMouseEvent(e);
+    }
+    isDestroyed(): boolean {
+      return this.psDestroyed;
     }
     popKeyScope(): void {
       if (this.scopePushed) {
@@ -189,7 +243,7 @@ export function getEmbeddedEditorClass(app: App): EmbeddedEditorClass {
     }
     override onUpdate(update: ViewUpdate, changed: boolean): void {
       super.onUpdate(update, changed);
-      if (changed) this.opts?.onChange?.(this);
+      if (changed && !this.psDestroyed) this.opts?.onChange?.(this);
     }
     override buildLocalExtensions(): Extension[] {
       const exts = super.buildLocalExtensions();
@@ -210,13 +264,27 @@ export function getEmbeddedEditorClass(app: App): EmbeddedEditorClass {
       );
       return exts;
     }
+    /** Hands the text to onDispose once, before anything of the editor is unloaded. */
+    notifyDispose(): void {
+      if (this.psNotified) return;
+      this.psNotified = true;
+      let text: string | null = null;
+      try {
+        text = this.currentText();
+      } catch {
+        text = null;
+      }
+      if (text != null) this.opts?.onDispose?.(text);
+    }
     override destroy(): void {
       if (this.psDestroyed) return;
+      this.notifyDispose();
       this.psDestroyed = true;
       const contentDOM = this.editor?.cm?.contentDOM;
       if (contentDOM) {
         contentDOM.removeEventListener("focusin", this.onFocusIn);
         contentDOM.removeEventListener("focusout", this.onFocusOut);
+        contentDOM.removeEventListener("contextmenu", this.onContextMenu);
       }
       if (this._loaded) this.unload();
       this.popKeyScope();
@@ -226,6 +294,8 @@ export function getEmbeddedEditorClass(app: App): EmbeddedEditorClass {
       liveEditors.delete(this);
     }
     override onunload(): void {
+      // Before the base class unloads the editor, so that its text can still be read.
+      this.notifyDispose();
       super.onunload();
       this.destroy();
     }
@@ -241,6 +311,7 @@ export class FallbackEditor extends Component implements NoteEditorApi {
   containerEl: HTMLElement;
   ta: HTMLTextAreaElement;
   autosize: boolean;
+  destroyed = false;
 
   constructor(app: App, container: HTMLElement, opts: EditorOptions) {
     super();
@@ -294,10 +365,20 @@ export class FallbackEditor extends Component implements NoteEditorApi {
     const p = Math.min(fallbackPos ?? 0, this.ta.value.length);
     this.ta.setSelectionRange(p, p);
   }
+  isDestroyed(): boolean {
+    return this.destroyed;
+  }
   destroy(): void {
+    this.dispose();
     this.unload();
   }
+  dispose(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.opts?.onDispose?.(this.ta.value);
+  }
   override onunload(): void {
+    this.dispose();
     this.containerEl.empty();
     liveEditors.delete(this);
   }

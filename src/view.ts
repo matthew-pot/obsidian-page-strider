@@ -320,6 +320,9 @@ export class StriderView extends ItemView {
       this.smoothTimer = null;
     }
     this.startGen++;
+    // Write the text being edited at once: when the plugin unloads, the editor is disposed of before an awaited
+    // save could read it.
+    this.saveNow();
     await this.forceExitEdit("view closed");
     for (const f of this.frames) this.destroyFrame(f);
     this.frames = [];
@@ -827,12 +830,28 @@ export class StriderView extends ItemView {
     f.state = "editing";
     f.el.addClass("ps-is-editing");
     const holder = f.body.createDiv({ cls: "ps-editor-holder" });
+    let session: EditSession | null = null;
     const opts: EditorOptions = {
       file: f.file,
       leaf: this.leaf,
       value: text,
       onChange: () => this.scheduleSave(),
-      onEscape: () => void this.exitEdit("Esc")
+      onEscape: () => void this.exitEdit("Esc"),
+      // 1.2.0: text not saved yet when the editor is disposed of (the tab closed, the plugin disabled or updated,
+      // Obsidian quitting) is written now. A conflict waiting for a choice is left as it is.
+      onDispose: (last: string) => {
+        const s = session;
+        if (!s || s.conflict || last === s.lastSaved) return;
+        if (s.timer) {
+          window.clearTimeout(s.timer);
+          s.timer = null;
+        }
+        if (!(this.app.vault.getAbstractFileByPath(s.frame.file.path) instanceof TFile)) return;
+        s.lastSaved = last;
+        void this.app.vault.modify(s.frame.file, last).catch((e: unknown) => {
+          console.error("[Page Strider] save on close failed", e);
+        });
+      }
     };
     let ed: NoteEditor | null = null;
     if (this.plugin.editorMode !== "fallback") {
@@ -856,6 +875,7 @@ export class StriderView extends ItemView {
     }
     const editor = ed;
     this.editing = { frame: f, editor: ed, timer: null, lastSaved: text, conflict: false, saving: false, saveFailed: false, modal: null };
+    session = this.editing;
     this.syncEditingUi();
     this.restoreAnchor();
     const fallbackPos = splitFrontmatter(text).fm.length;
@@ -889,6 +909,8 @@ export class StriderView extends ItemView {
   }
   async doSave(ed: EditSession): Promise<void> {
     if (ed.conflict) return;
+    // A disposed editor no longer holds the note's text (it may be empty): saving it would erase the note.
+    if (ed.editor.isDestroyed()) return;
     ed.saveFailed = false;
     const text = ed.editor.currentText();
     if (text === ed.lastSaved) return;
@@ -907,6 +929,25 @@ export class StriderView extends ItemView {
     } finally {
       ed.saving = false;
     }
+  }
+  /**
+   * Writes the text being edited at once, while the editor still holds it: when the view closes, and when the plugin
+   * unloads (disabled, updated, or Obsidian quitting), which disposes of the editors.
+   */
+  saveNow(): void {
+    const ed = this.editing;
+    if (!ed || ed.conflict || ed.editor.isDestroyed()) return;
+    if (ed.timer) {
+      window.clearTimeout(ed.timer);
+      ed.timer = null;
+    }
+    const text = ed.editor.currentText();
+    if (text === ed.lastSaved) return;
+    if (!(this.app.vault.getAbstractFileByPath(ed.frame.file.path) instanceof TFile)) return;
+    ed.lastSaved = text;
+    void this.app.vault.modify(ed.frame.file, text).catch((e: unknown) => {
+      console.error("[Page Strider] save on unload failed", e);
+    });
   }
   exitEdit(reason: string, force = false): Promise<void> {
     if (this.exitPromise) return this.exitPromise;

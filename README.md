@@ -18,7 +18,7 @@ It suits notes whose order means something: daily notes, meeting notes, chapters
 
 With the default settings, notes you open from the file explorer, search, quick switcher or links open in continuous view. To use the normal single-note view for a tab, click the page icon at the top right of the tab or the scroll icon in the ribbon. Opening another note in that tab returns it to continuous view.
 
-Newly created notes open in the normal view so you can type the title right away. To open notes in the normal view by default, turn off **Open notes in continuous view** in the plugin settings.
+Newly created notes open in the normal view so you can type the title right away. So do notes that another plugin opens to edit them (in source mode), so that the plugin finds the editor it expects. To open notes in the normal view by default, turn off **Open notes in continuous view** in the plugin settings.
 
 ## Installation
 
@@ -40,6 +40,7 @@ Newly created notes open in the normal view so you can type the title right away
 | Scroll | Loads the previous and next notes in file explorer order |
 | Click a note's text | Edits that note in place |
 | `Esc`, or click outside the note | Returns to reading |
+| Right-click the note you are editing | Shows the editor menu: Cut, Copy, Paste, Select all, and the items other plugins add |
 | Click a note's title | Opens the note in a normal tab |
 | Right-click a folder → **Open folder in continuous view** | Starts from the first note in the folder |
 | Right-click a note → **Open continuous view from this note** | Starts from that note in a new tab |
@@ -95,7 +96,7 @@ The interface follows Obsidian's language setting. It is available in English, C
 
 Page Strider makes no network requests and collects no telemetry. It reads and writes only notes in your vault: the notes you view or edit, and the temporary folder used by the self-test.
 
-**Run self-test** and **Copy diagnostic report** write a plain-text report to the clipboard so you can share it. The report contains the plugin and Obsidian versions, the plugin's settings and its own log. Page Strider never reads the clipboard.
+**Run self-test** and **Copy diagnostic report** write a plain-text report to the clipboard so you can share it. The report contains the plugin and Obsidian versions, the plugin's settings and its own log. Page Strider reads the clipboard only when you choose **Paste** in the menu of the note you are editing.
 
 ## Building from source
 
