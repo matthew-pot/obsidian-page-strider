@@ -5,6 +5,7 @@ import { VIEW_TYPE, StriderState, StriderView } from "./view";
 import { OrderProvider } from "./order";
 import { DEFAULT_SETTINGS, StriderSettingTab, StriderSettings, mergeSettings } from "./settings";
 import { runSelfTest } from "./selftest";
+import { RecoverModal, findEmptiedNotes } from "./recover";
 import { t } from "./i18n";
 import { FileExplorerView, floatingSplit } from "./internals";
 
@@ -37,8 +38,11 @@ export default class PageStrider extends Plugin {
   explorerUnpatch: (() => void) | null = null;
   patchedView: FileExplorerView | null = null;
   lastSortOrder: string | null = null;
+  /** True once the notes emptied by an update from 1.1.x or earlier have been looked for (1.2.1). */
+  recoveryChecked = false;
 
   override async onload(): Promise<void> {
+    const loadedAt = Date.now();
     this.entries = [];
     this.editorMode = "unknown";
     this.lastOrderMethod = "unknown";
@@ -143,6 +147,7 @@ export default class PageStrider extends Plugin {
         this.log("FAIL", `Self-check: embedded editor unavailable (${d.error}); editing will use the plain-text editor`);
       }
       this.lastSortOrder = this.orderProvider.readSortOrder();
+      if (!this.recoveryChecked) void this.offerRecovery(loadedAt);
     });
     this.log("INFO", `Loaded Page Strider ${this.manifest.version}, Obsidian apiVersion=${apiVersion}`);
   }
@@ -160,10 +165,27 @@ export default class PageStrider extends Plugin {
     return runSelfTest(this);
   }
   async loadSettings(): Promise<void> {
-    this.settings = mergeSettings(await this.loadData());
+    const data: unknown = await this.loadData();
+    this.settings = mergeSettings(data);
+    this.recoveryChecked = !!data && typeof data === "object" && (data as { recoveryChecked?: unknown }).recoveryChecked === true;
   }
   async saveSettings(): Promise<void> {
-    await this.saveData(this.settings);
+    await this.saveData({ ...this.settings, recoveryChecked: this.recoveryChecked });
+  }
+  /**
+   * The first load after updating from 1.1.x or earlier: the old version, unloaded by the update, could save a note
+   * being edited as empty. Such notes are offered back from File recovery.
+   */
+  async offerRecovery(loadedAt: number): Promise<void> {
+    try {
+      const notes = await findEmptiedNotes(this.app, loadedAt);
+      this.log("INFO", `Recovery check: ${notes.length} emptied note(s) found`);
+      if (notes.length) new RecoverModal(this.app, notes).open();
+    } catch (e) {
+      this.log("FAIL", `Recovery check failed (${e instanceof Error ? e.message : String(e)})`);
+    }
+    this.recoveryChecked = true;
+    await this.saveSettings();
   }
   /** Open continuous views, looked up from the workspace instead of being stored on the plugin. */
   getViews(): StriderView[] {

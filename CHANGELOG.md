@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- Added: updating from 1.1.x or earlier runs the old version's shutdown, which could save notes being edited in place as empty (fixed in 1.2.0, but the old code still runs once during the update). On the first load after the update, Page Strider looks for notes that became empty in the minutes before, and offers to restore them from Obsidian's File recovery. Only notes that are still empty are restored, and only after you choose Restore. If you closed the window, earlier versions are also in Settings → File recovery.
+
 ## 1.2.0
 
 - Fixed: when the plugin was disabled or updated, or a tab closed, while a note was being edited, the note could be saved empty, or the last few keystrokes were lost. Obsidian disposes of the editor before the view's close handler runs; the text the editor holds is now written just before it is disposed of, and a disposed editor is never saved.

@@ -92,9 +92,13 @@ The interface follows Obsidian's language setting. It is available in English, C
 
 **Run self-test** creates a temporary folder with 30 test notes, then checks scrolling, editing, saving, checkboxes, renaming and deleting inside that folder only. It copies a report to the clipboard and moves the test folder to the trash, following your **Deleted files** setting.
 
+## If notes became empty after updating
+
+Versions 1.1.x and earlier could save a note you were editing in the continuous view as empty when the plugin was updated, turned off or reloaded. This was fixed in 1.2.0, but the update itself still runs the old version's shutdown once. On the first load after updating, Page Strider 1.2.1 and later look for notes that became empty in the minutes before and offer to restore them from Obsidian's **File recovery** core plugin. You can also restore any note yourself from **Settings → File recovery**, which keeps snapshots for 7 days by default.
+
 ## Privacy
 
-Page Strider makes no network requests and collects no telemetry. It reads and writes only notes in your vault: the notes you view or edit, and the temporary folder used by the self-test.
+Page Strider makes no network requests and collects no telemetry. It reads and writes only notes in your vault: the notes you view or edit, and the temporary folder used by the self-test. After an update from 1.1.x or earlier it reads, once, the File recovery snapshots of notes that just became empty.
 
 **Run self-test** and **Copy diagnostic report** write a plain-text report to the clipboard so you can share it. The report contains the plugin and Obsidian versions, the plugin's settings and its own log. Page Strider reads the clipboard only when you choose **Paste** in the menu of the note you are editing.
 

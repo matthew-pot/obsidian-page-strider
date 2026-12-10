@@ -74,3 +74,15 @@
   font-size: 16px; /* below 16px, iOS zooms in on focus */
   pointer-events: none;
 }
+
+/* 1.2.1: notes emptied by an update from 1.1.x or earlier, offered back. */
+.ps-recover-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+}
+.ps-recover-when {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
