@@ -78,7 +78,7 @@ interface MarkdownEditorBase extends Component {
 type MarkdownEditorBaseClass = new (
   app: App,
   container: HTMLElement,
-  options: { app: App; file: TFile; onMarkdownScroll: () => void; getMode: () => string }
+  options: { app: App; file: TFile; onMarkdownScroll: () => void; syncScroll: () => void; getMode: () => string }
 ) => MarkdownEditorBase;
 
 function resolveEditorBase(app: App): unknown {
@@ -118,6 +118,10 @@ export function getEmbeddedEditorClass(app: App): EmbeddedEditorClass {
         app: app2,
         file: opts.file,
         onMarkdownScroll: () => {
+        },
+        // Newer Obsidian versions call the owner's syncScroll() when the editor scrolls (an uncaught error without it).
+        // The continuous view keeps its own scroll position, so there is nothing to sync.
+        syncScroll: () => {
         },
         getMode: () => "source",
       });
