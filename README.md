@@ -1,6 +1,6 @@
 # Page Strider
 
-Read a folder of notes as one continuous page. As you scroll, Page Strider loads the notes before and after the current one in the order shown in the file explorer. Click any note to edit it in place, without leaving the page.
+Read a folder of notes as one continuous page. As you scroll, Page Strider loads the notes before and after the current one in the order shown in the file explorer. Click any note to edit it in Obsidian's normal editor.
 
 It suits notes whose order means something: daily notes, meeting notes, chapters of a draft.
 
@@ -10,8 +10,7 @@ It suits notes whose order means something: daily notes, meeting notes, chapters
 
 - **Continuous reading.** Neighboring notes load as you approach the top or bottom of the page, and distant notes are unrendered to keep memory use low.
 - **File explorer order.** The reading order follows the file explorer's sort setting (name, modified time or created time, ascending or descending). Change the sort, and the page rebuilds around the note you are reading.
-- **Edit in place.** Click a note's text to edit just that note with Obsidian's own editor, including Live Preview, link suggestions and editor commands. Press `Esc` or click outside the note to return to reading. Changes are saved automatically.
-- **Safe editing.** If the note you are editing changes on disk (for example, through sync), you choose which version to keep. If a save fails, your text stays in the editor.
+- **Edit in the normal editor.** Click a note's text and the tab switches to Obsidian's normal editor for that note, with the cursor on the line you clicked. Every editor feature, command and plugin works there as usual. Run **Toggle continuous and normal view** to return to the continuous view.
 - **Checkboxes and links work while reading.** Task checkboxes toggle directly, and internal links open as usual.
 
 ## How it behaves by default
@@ -38,16 +37,15 @@ Newly created notes open in the normal view so you can type the title right away
 | Action | What it does |
 | --- | --- |
 | Scroll | Loads the previous and next notes in file explorer order |
-| Click a note's text | Edits that note in place |
-| `Esc`, or click outside the note | Returns to reading |
-| Right-click the note you are editing | Shows the editor menu: Cut, Copy, Paste, Select all, and the items other plugins add |
+| Click a note's text | Opens that note in the normal editor, in the same tab, at the line clicked |
+| **Toggle continuous and normal view** | Returns from the normal editor to the continuous view |
 | Click a note's title | Opens the note in a normal tab |
 | Right-click a folder → **Open folder in continuous view** | Starts from the first note in the folder |
 | Right-click a note → **Open continuous view from this note** | Starts from that note in a new tab |
 
 ### On mobile
 
-Page Strider works in the Obsidian app on iOS, iPadOS and Android. Tap a note's text to edit it; the keyboard opens at the point you tapped. There is no `Esc` key, so while you edit, a check mark button appears at the top of the view: tap it, or tap outside the note, to return to reading. Tap a note's title to open it in a normal tab, and long-press a folder or note in the file explorer for the menu items above.
+Page Strider works in the Obsidian app on iOS, iPadOS and Android. Tap a note's text to edit it in the normal editor. Tap a note's title to open it in a normal tab, and long-press a folder or note in the file explorer for the menu items above.
 
 ### Commands
 
@@ -100,7 +98,7 @@ Versions 1.1.x and earlier could save a note you were editing in the continuous 
 
 Page Strider makes no network requests and collects no telemetry. It reads and writes only notes in your vault: the notes you view or edit, and the temporary folder used by the self-test. After an update from 1.1.x or earlier it reads, once, the File recovery snapshots of notes that just became empty.
 
-**Run self-test** and **Copy diagnostic report** write a plain-text report to the clipboard so you can share it. The report contains the plugin and Obsidian versions, the plugin's settings and its own log. Page Strider reads the clipboard only when you choose **Paste** in the menu of the note you are editing.
+**Run self-test** and **Copy diagnostic report** write a plain-text report to the clipboard so you can share it. The report contains the plugin and Obsidian versions, the plugin's settings and its own log.
 
 ## Building from source
 

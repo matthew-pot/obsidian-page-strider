@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.0
+
+- Changed: clicking a note's text no longer edits it inside the continuous view. The tab switches to Obsidian's normal editor for that note, with the cursor on the line clicked, so that every editor feature, command and plugin works as usual (the in-place editor could get in their way). Run **Toggle continuous and normal view** to return to the continuous view.
+
 ## 1.2.2
 
 - Fixed: scrolling inside a note being edited in place raised an error ("this.owner.syncScroll is not a function") in recent Obsidian versions, which call this when an editor scrolls.

@@ -727,11 +727,44 @@ export class StriderView extends ItemView {
     }
     if (el.closest("button, .internal-embed, img, video, audio, iframe, .ps-more, .copy-code-button, .callout-fold")) return;
     if (window.getSelection()?.toString()) return;
-    this.primeKeyboard();
-    void this.enterEdit(f, e).finally(() => {
-      // If editing did not start, release the keyboard; otherwise enterEdit hands focus over and drops it.
-      if (this.editing?.frame !== f) this.dropKeyboardPrimer();
-    });
+    // 1.3.0: a note is edited in Obsidian's own editor, where every plugin and command works as usual.
+    void this.editInNormalView(f, e);
+  }
+  /**
+   * Switches this tab to Obsidian's normal editor for the note, with the cursor on the line clicked
+   * (found from the text clicked, or from where in the note the click was).
+   */
+  async editInNormalView(f: Frame, e: MouseEvent | null): Promise<void> {
+    if (this.editing) await this.exitEdit("switch to normal view");
+    let line: number | undefined;
+    try {
+      line = await this.lineAt(f, e);
+    } catch {
+      line = undefined;
+    }
+    if (f.state === "destroyed") return;
+    this.plugin.normalLeaves.set(this.leaf, f.file);
+    await this.leaf.openFile(f.file, { active: true, state: { mode: "source" }, eState: line === undefined ? undefined : { line } });
+  }
+  /** The line of the note under a click in its rendered frame, or undefined. */
+  async lineAt(f: Frame, e: MouseEvent | null): Promise<number | undefined> {
+    if (!e) return undefined;
+    const data = await this.app.vault.cachedRead(f.file);
+    const lines = data.split("\n");
+    const target = isNode(e.target) && e.target.instanceOf(Element) ? e.target : null;
+    const block = target?.closest("p, li, h1, h2, h3, h4, h5, h6, td, th, pre, blockquote, .callout-title, dt, dd");
+    const text = (block?.textContent ?? "").replace(/\s+/g, " ").trim();
+    // Runs of plain text from the block, longest first, as Markdown marks may sit between them in the file.
+    const runs = text.split(/[*_`~=[\]()#|>!]+/).map((r) => r.trim()).filter((r) => r.length >= 4).sort((a, b) => b.length - a.length);
+    for (const r of runs) {
+      const probe = r.slice(0, 40);
+      const at = data.indexOf(probe);
+      if (at >= 0 && data.indexOf(probe, at + 1) < 0) return data.slice(0, at).split("\n").length - 1;
+    }
+    const box = f.body.getBoundingClientRect();
+    if (box.height <= 0) return undefined;
+    const frac = Math.min(1, Math.max(0, (e.clientY - box.top) / box.height));
+    return Math.min(lines.length - 1, Math.round(frac * (lines.length - 1)));
   }
   /**
    * On iOS and Android the soft keyboard opens only when a text field is focused during the tap itself.
@@ -773,7 +806,7 @@ export class StriderView extends ItemView {
   async toggleTask(f: Frame, cb: HTMLInputElement, e: MouseEvent): Promise<void> {
     const line = this.taskLineOf(f, cb);
     if (line === null) {
-      await this.enterEdit(f, e);
+      await this.editInNormalView(f, e);
       return;
     }
     const taskRe = /^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[)(.)\]/;
@@ -790,7 +823,7 @@ export class StriderView extends ItemView {
       return data;
     });
     // If the line cannot be identified, start editing instead of silently doing nothing.
-    if (!changed) await this.enterEdit(f, e);
+    if (!changed) await this.editInNormalView(f, e);
   }
   onMouseDownAnywhere(e: MouseEvent): void {
     if (!this.editing || this.editing.conflict) return;
