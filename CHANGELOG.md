@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.0
+
+- Changed: scrolling now continues from one folder into the next by default, without a button: **Reading range** defaults to **Continue into the next folder**. Settings saved by earlier versions are moved to it once, since they hold the old default; to stay inside one folder, choose **Stop at the end of the folder** again, and that choice is kept. Tabs where you switched **Continue into other folders** yourself keep their choice.
+
 ## 1.5.1
 
 - Fixed: with another plugin that opens notes in its own view (for example Related Reel), clicking a note's text or the space beside it, the page icon, or a note's title showed that plugin's view instead of Obsidian's editor. Page Strider now opens the normal editor directly, without going through `openFile`, and asks such plugins to leave that tab in the normal view.

@@ -2,7 +2,7 @@ import { FileView, MarkdownView, Notice, OpenViewState, Plugin, TFile, TFolder, 
 import { around } from "monkey-around";
 import { VIEW_TYPE, StriderState, StriderView, lineFromEphemeral } from "./view";
 import { OrderProvider } from "./order";
-import { DEFAULT_SETTINGS, StriderSettingTab, StriderSettings, mergeSettings } from "./settings";
+import { DEFAULT_SETTINGS, SETTINGS_VERSION, StriderSettingTab, StriderSettings, mergeSettings } from "./settings";
 import { runSelfTest } from "./selftest";
 import { RecoverModal, findEmptiedNotes } from "./recover";
 import { t } from "./i18n";
@@ -181,9 +181,12 @@ export default class PageStrider extends Plugin {
     const data: unknown = await this.loadData();
     this.settings = mergeSettings(data);
     this.recoveryChecked = !!data && typeof data === "object" && (data as { recoveryChecked?: unknown }).recoveryChecked === true;
+    // Settings from an earlier version were moved to the new defaults: record that, so it happens only once.
+    const version = data && typeof data === "object" ? (data as { settingsVersion?: unknown }).settingsVersion : undefined;
+    if (data && version !== SETTINGS_VERSION) await this.saveSettings();
   }
   async saveSettings(): Promise<void> {
-    await this.saveData({ ...this.settings, recoveryChecked: this.recoveryChecked });
+    await this.saveData({ ...this.settings, recoveryChecked: this.recoveryChecked, settingsVersion: SETTINGS_VERSION });
   }
   /**
    * The first load after updating from 1.1.x or earlier: the old version, unloaded by the update, could save a note

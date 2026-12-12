@@ -23,7 +23,7 @@ export interface StriderSettings {
 
 export const DEFAULT_SETTINGS: StriderSettings = {
   autoOpen: true,
-  crossFolders: false,
+  crossFolders: true,
   prefetchScreens: 1,
   keepRendered: 3,
   showHeader: true,
@@ -35,6 +35,13 @@ export const DEFAULT_SETTINGS: StriderSettings = {
 /** The smallest large note threshold accepted, in characters. */
 export const MIN_LARGE_NOTE_CHARS = 1000;
 
+/**
+ * Version of the saved settings. 2: reading on into the next folder became the default (1.6.0). Settings
+ * saved before then hold the old default `crossFolders: false`, which cannot be told apart from a choice,
+ * so they are moved to the new default once; a choice made after that is kept.
+ */
+export const SETTINGS_VERSION = 2;
+
 /** Merges saved data over the defaults, keeping only known keys whose type matches. */
 export function mergeSettings(data: unknown): StriderSettings {
   const out: StriderSettings = { ...DEFAULT_SETTINGS };
@@ -44,6 +51,8 @@ export function mergeSettings(data: unknown): StriderSettings {
   for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof StriderSettings)[]) {
     if (typeof src[key] === typeof DEFAULT_SETTINGS[key]) target[key] = src[key];
   }
+  const version = typeof src.settingsVersion === "number" ? src.settingsVersion : 1;
+  if (version < 2) out.crossFolders = DEFAULT_SETTINGS.crossFolders;
   if (!Number.isFinite(out.largeNoteChars) || out.largeNoteChars < MIN_LARGE_NOTE_CHARS) out.largeNoteChars = DEFAULT_SETTINGS.largeNoteChars;
   return out;
 }

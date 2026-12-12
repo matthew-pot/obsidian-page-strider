@@ -10,7 +10,7 @@ It suits notes whose order means something: daily notes, meeting notes, chapters
 
 - **Continuous reading.** Neighboring notes load as you approach the top or bottom of the page, and distant notes are unrendered to keep memory use low.
 - **File explorer order.** The reading order follows the file explorer's sort setting (name, modified time or created time, ascending or descending). Change the sort, and the page rebuilds around the note you are reading.
-- **Read across folders.** At the start or end of a folder, click **Continue into the next folder** (or the previous one) and the page reads on through the other folders in file explorer order, keeping your place. The view's **More options** menu and the command **Toggle continuing into other folders** switch it for the tab. To always read across folders, set **Reading range** to continue into the next folder.
+- **Read across folders.** Keep scrolling past the last note of a folder and the first note of the next folder follows, in file explorer order, with the folder's name above it. To stay inside one folder, set **Reading range** to stop at the end of the folder; the folder's end then offers **Continue into the next folder**. The view's **More options** menu and the command **Toggle continuing into other folders** switch it for one tab.
 - **Edit in the normal editor.** Click a note's text, or the empty space to its left or right, and the tab switches to Obsidian's normal editor for that note, with the cursor on the line you clicked. Every editor feature, command and plugin works there as usual. Run **Toggle continuous and normal view** to return to the continuous view, at the place the editor was showing.
 - **Find in the page.** Press `Ctrl/Cmd+F` (or use the search icon at the top right) to search every note in the page. Matches are highlighted, and `Enter` / `Shift+Enter` move through them, loading other notes as needed.
 - **Works with the rest of Obsidian.** The note on screen is Obsidian's active note, so the outline, backlinks, bookmarks, "Reveal file in navigation" and other plugins follow it as you scroll. Links to a heading or block, outline and backlink entries, and search results open at the right place in the continuous view.
@@ -48,7 +48,6 @@ Newly created notes open in the normal view so you can type the title right away
 | Right-click a note's title | Shows the note's file menu |
 | Drag a note's title | Drop it into a note to link to it, or onto a tab to open it |
 | `Ctrl/Cmd+F` | Finds text in the notes of the page |
-| **Continue into the next folder** at the end of a folder | Reads on through the other folders in this tab |
 | Right-click a folder → **Open folder in continuous view** | Starts from the first note in the folder |
 | Right-click a note → **Open continuous view from this note** | Starts from that note in a new tab |
 
@@ -74,7 +73,7 @@ None of the commands have default hotkeys. You can assign them in **Settings →
 | Setting | Default | Description |
 | --- | --- | --- |
 | Open notes in continuous view | On | Open notes in continuous view automatically |
-| Reading range | Stop at the end of the folder | Or continue into the next folder |
+| Reading range | Continue into the next folder | Or stop at the end of the folder |
 | Preload distance | 1 screen | How early the next note is loaded |
 | Notes kept rendered | 3 | Notes farther away than this are unrendered to save memory |
 | Show note titles | On | Show each note's title above it |
