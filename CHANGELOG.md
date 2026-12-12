@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.4.0
+
+- Added: **Find in continuous view** (`Ctrl/Cmd+F`, the search icon at the top right, or the command) searches every note in the page. All matches are highlighted; `Enter` and `Shift+Enter`, or the arrows, move through them, loading other notes as needed.
+- Added: the note on screen is now Obsidian's active note. The outline, backlinks, bookmarks, "Reveal file in navigation", the file explorer's highlight and other plugins follow it as you scroll, and the view header shows its folder.
+- Added: right-clicking a note's title shows its file menu (open in a new tab or to the right, rename, delete, and the items of Obsidian and other plugins). The view's **More options** menu has the same items for the note on screen. A title can be dragged into a note to link to it, and focused with `Tab` and opened with `Enter`.
+- Added: **Combine notes into one note** writes the notes in the page into a new note, each under its title as a heading, and opens it, ready to print or export to PDF.
+- Added: each note shows its place in the reading order (for example `3 / 12`), also on phones, where there is no status bar.
+- Added: **Skip excluded files** (on by default) leaves out notes matched by Settings → Files and links → Excluded files. A note you open yourself is still shown.
+- Changed: returning from the normal editor with **Toggle continuous and normal view** keeps your place: the line at the top of the editor is shown at the top of the continuous view. Before, the note was shown from its beginning.
+- Changed: links to a block (`#^id`), search results, and outline and backlink entries now open in continuous view at the right place, instead of switching the tab to the normal view.
+- Changed: **Show frontmatter** is now **Show properties** and shows a table, with working links and tags, instead of YAML.
+- Changed: clicking a paragraph whose source has formatting inside it (for example `**bold**`) now puts the cursor on the right line more often.
+- Changed: notes far from the screen are now taken out of the page, not only unrendered, so a long reading session keeps a small, steady number of elements.
+- Changed: views are rebuilt once a setting stops changing, not on every step of a slider. A large note threshold that cannot be used is marked and explained instead of being ignored silently.
+- Changed: the offer to restore notes emptied by an update from 1.1.x or earlier is no longer shown to new installations.
+- Removed: the in-place editor, unused since 1.3.0, with its setting **Stop editing when the note scrolls away**, its mobile **Done** button and its start-up check. Page Strider no longer creates Obsidian's internal embedded editor at all.
+- Development: unit tests for the text helpers (`npm test`), and a CI workflow that lints, type-checks, tests and builds every push and pull request. Releases are type-checked and tested too.
+
 ## 1.3.0
 
 - Changed: clicking a note's text no longer edits it inside the continuous view. The tab switches to Obsidian's normal editor for that note, with the cursor on the line clicked, so that every editor feature, command and plugin works as usual (the in-place editor could get in their way). Run **Toggle continuous and normal view** to return to the continuous view.

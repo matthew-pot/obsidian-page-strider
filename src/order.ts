@@ -1,39 +1,15 @@
 /** Reads the file explorer's order. The sort setting is not public API; on failure it falls back to name order. */
 import { App, TAbstractFile, TFile, TFolder, WorkspaceLeaf } from "obsidian";
 import { FileExplorerView, SortOrder, asFileExplorerView, isFolder, isSortOrder, sortedItemFiles } from "./internals";
+import { compareNames, sortEntries } from "./text";
 
-const collator = new Intl.Collator(undefined, { usage: "sort", sensitivity: "base", numeric: true });
-function compareNames(a: string, b: string): number {
-  return collator.compare(a, b);
-}
-function baseName(f: TAbstractFile): string {
-  return f instanceof TFile ? f.basename : f.name;
-}
-function mtime(f: TAbstractFile): number {
-  return f instanceof TFile ? f.stat.mtime : 0;
-}
-function ctime(f: TAbstractFile): number {
-  return f instanceof TFile ? f.stat.ctime : 0;
-}
+const KEYS = {
+  name: (f: TAbstractFile) => f instanceof TFile ? f.basename : f.name,
+  mtime: (f: TAbstractFile) => f instanceof TFile ? f.stat.mtime : 0,
+  ctime: (f: TAbstractFile) => f instanceof TFile ? f.stat.ctime : 0,
+};
 export function sortFiles<T extends TAbstractFile>(files: readonly T[], sortOrder: string | null): T[] {
-  const arr = files.slice();
-  const byName = (a: T, b: T) => compareNames(baseName(a), baseName(b));
-  switch (sortOrder) {
-    case "alphabeticalReverse":
-      return arr.sort((a, b) => byName(b, a));
-    // In Obsidian's sort settings, the plain name means newest first and "Reverse" means oldest first.
-    case "byModifiedTime":
-      return arr.sort((a, b) => mtime(b) - mtime(a) || byName(a, b));
-    case "byModifiedTimeReverse":
-      return arr.sort((a, b) => mtime(a) - mtime(b) || byName(a, b));
-    case "byCreatedTime":
-      return arr.sort((a, b) => ctime(b) - ctime(a) || byName(a, b));
-    case "byCreatedTimeReverse":
-      return arr.sort((a, b) => ctime(a) - ctime(b) || byName(a, b));
-    case "alphabetical":
-    default:
-      return arr.sort(byName);
-  }
+  return sortEntries<T>(files, sortOrder, KEYS);
 }
 function sortFolderChildren(children: readonly TAbstractFile[], sortOrder: SortOrder): TAbstractFile[] {
   const folders = children.filter(isFolder);
@@ -110,12 +86,17 @@ export class OrderProvider {
     return sortFolderChildren(folder.children, "alphabetical");
   }
   /** Notes in range, in reading order. */
-  notes(start: OrderBase, crossFolders: boolean): TFile[] {
+  /**
+   * Notes in range, in reading order. `keep`, when given, decides which notes are included (used to skip
+   * excluded files); folders are walked either way.
+   */
+  notes(start: OrderBase, crossFolders: boolean, keep: (f: TFile) => boolean = () => true): TFile[] {
     this.sortOrder = this.readSortOrder();
+    const want = (f: TAbstractFile): f is TFile => isNote(f) && keep(f);
     if (!crossFolders) {
       const folder = start.parent ?? this.app.vault.getRoot();
-      return this.children(folder).filter(isNote);
+      return this.children(folder).filter(want);
     }
-    return flattenNotes(this.app.vault.getRoot(), (f) => this.children(f), isNote);
+    return flattenNotes(this.app.vault.getRoot(), (f) => this.children(f), want);
   }
 }

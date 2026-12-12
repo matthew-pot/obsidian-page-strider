@@ -25,6 +25,7 @@ npm install
 npm run dev     # rebuild main.js on every change
 npm run lint    # lint with eslint-plugin-obsidianmd (type-aware)
 npm run check   # type-check with tsc
+npm test        # unit tests for src/text.ts (Node's built-in test runner)
 npm run build   # production build
 ```
 
@@ -33,8 +34,8 @@ The source is in `src/`:
 | File | Contents |
 | --- | --- |
 | `main.ts` | Plugin entry point: commands, settings, opening notes in continuous view |
-| `view.ts` | The continuous view: loading neighbors, scroll anchoring, editing, external changes |
-| `editor.ts` | The in-place editor (Obsidian's embedded editor, with a plain-text fallback) |
+| `view.ts` | The continuous view: loading neighbors, scroll anchoring, find in page, title menus, external changes |
+| `text.ts` | Text helpers with no dependency on Obsidian (frontmatter, sorting, line lookup, tasks, search), unit-tested in `test/` |
 | `order.ts` | Reading order from the file explorer |
 | `settings.ts` | Settings tab and defaults |
 | `i18n.ts` | Interface language selection |
@@ -47,7 +48,7 @@ To try a build, copy `main.js`, `manifest.json` and `styles.css` into a test vau
 ## Pull requests
 
 - Keep each pull request to one change, and describe what it changes and why.
-- Run `npm run lint`, `npm run check` and `npm run build` before submitting, and run the self-test in Obsidian.
+- Run `npm run lint`, `npm run check`, `npm test` and `npm run build` before submitting (CI runs them on every push and pull request), and run the self-test in Obsidian.
 - New interface text needs an entry in every file in `src/locales/`; `npm run check` fails if one is missing. For languages you don't write, copy the English text and say so in the pull request.
 - Corrections to a translation are welcome as their own pull request.
 - Add a line to `CHANGELOG.md` under a heading for the next version.

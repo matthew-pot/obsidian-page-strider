@@ -2,7 +2,7 @@
  * Typed access to the parts of Obsidian that Page Strider uses but that are not in the public API.
  * Every accessor checks that the member exists and degrades to "not available" when it does not.
  */
-import { App, TAbstractFile, TFile, TFolder, View, WorkspaceLeaf } from "obsidian";
+import { App, FileView, TAbstractFile, TFile, TFolder, View, WorkspaceLeaf } from "obsidian";
 
 /** Sort settings of the core file explorer. */
 export const SORT_ORDERS = [
@@ -63,13 +63,6 @@ export function viewTitleEl(view: View): HTMLElement | null {
   return el instanceof HTMLElement ? el : null;
 }
 
-/** Vault.getConfig() (internal). */
-export function vaultConfig(app: App, key: string): unknown {
-  const vault = app.vault as unknown as { getConfig?: unknown };
-  if (typeof vault.getConfig !== "function") return undefined;
-  return (vault.getConfig as (k: string) => unknown).call(app.vault, key);
-}
-
 /** Opens global search with a query, if the core search plugin is available (internal). */
 export function openGlobalSearch(app: App, query: string): void {
   const ip = (app as unknown as { internalPlugins?: { getPluginById?: (id: string) => unknown } }).internalPlugins;
@@ -77,19 +70,56 @@ export function openGlobalSearch(app: App, query: string): void {
   plugin?.instance?.openGlobalSearch?.(query);
 }
 
-/** Factory of embedded Markdown widgets (internal). */
-export interface MarkdownEmbedWidget {
-  editable: boolean;
-  showEditor(): void;
-  editMode: object;
-  unload(): void;
+/** MetadataCache.isUserIgnored() (internal): true for a path matched by Settings → Files and links → Excluded files. */
+export function isUserIgnored(app: App, path: string): boolean {
+  const mc = app.metadataCache as unknown as { isUserIgnored?: unknown };
+  if (typeof mc.isUserIgnored !== "function") return false;
+  try {
+    return (mc.isUserIgnored as (p: string) => unknown).call(app.metadataCache, path) === true;
+  } catch {
+    return false;
+  }
 }
-type MarkdownEmbedFactory = (ctx: { app: App; containerEl: HTMLElement }, file: TFile | null, subpath: string) => MarkdownEmbedWidget;
 
-export function markdownEmbedFactory(app: App): MarkdownEmbedFactory | null {
-  const reg = (app as unknown as { embedRegistry?: { embedByExtension?: Record<string, unknown> } }).embedRegistry;
-  const md = reg?.embedByExtension?.md;
-  return typeof md === "function" ? (md as MarkdownEmbedFactory) : null;
+/**
+ * FileView.loadFile() (internal): makes a file the view's file, updates the view header and, for the active tab,
+ * lets Obsidian announce it ("file-open"), so the core panes and other plugins follow the note on screen.
+ * Without it, the public `file` property is set and "file-open" is triggered directly.
+ */
+export async function loadViewFile(view: FileView, file: TFile | null): Promise<void> {
+  const v = view as unknown as { loadFile?: unknown };
+  if (typeof v.loadFile === "function") {
+    await (v.loadFile as (f: TFile | null) => Promise<unknown>).call(view, file);
+    return;
+  }
+  if (view.file === file) return;
+  view.file = file;
+  updateLeafHeader(view.leaf);
+  if (view.app.workspace.getActiveViewOfType(FileView) === view) view.app.workspace.trigger("file-open", file);
+}
+
+/** FileManager.promptForFileRename() (internal). Returns false when it is not available. */
+export function promptForFileRename(app: App, file: TFile): boolean {
+  const fm = app.fileManager as unknown as { promptForFileRename?: unknown };
+  if (typeof fm.promptForFileRename !== "function") return false;
+  void (fm.promptForFileRename as (f: TFile) => unknown).call(app.fileManager, file);
+  return true;
+}
+
+/**
+ * DragManager (internal): starts dragging a file, so that it can be dropped into a note (as a link), onto a tab
+ * or into the file explorer. Returns false when it is not available.
+ */
+export function startFileDrag(app: App, evt: DragEvent, file: TFile): boolean {
+  const dm = (app as unknown as { dragManager?: { dragFile?: unknown; onDragStart?: unknown } }).dragManager;
+  if (!dm || typeof dm.dragFile !== "function" || typeof dm.onDragStart !== "function") return false;
+  try {
+    const data: unknown = (dm.dragFile as (e: DragEvent, f: TFile) => unknown).call(dm, evt, file);
+    (dm.onDragStart as (e: DragEvent, d: unknown) => unknown).call(dm, evt, data);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** True for a DOM node of any window (each pop-out window has its own Node class). */

@@ -1,13 +1,12 @@
-import { FileView, MarkdownView, Notice, OpenViewState, Plugin, TFile, TFolder, WorkspaceLeaf, apiVersion } from "obsidian";
+import { FileView, MarkdownView, Notice, OpenViewState, Plugin, TFile, TFolder, WorkspaceLeaf, apiVersion, debounce } from "obsidian";
 import { around } from "monkey-around";
-import { liveEditors, diagnoseEmbeddedEditor } from "./editor";
-import { VIEW_TYPE, StriderState, StriderView } from "./view";
+import { VIEW_TYPE, StriderState, StriderView, lineFromEphemeral } from "./view";
 import { OrderProvider } from "./order";
 import { DEFAULT_SETTINGS, StriderSettingTab, StriderSettings, mergeSettings } from "./settings";
 import { runSelfTest } from "./selftest";
 import { RecoverModal, findEmptiedNotes } from "./recover";
 import { t } from "./i18n";
-import { FileExplorerView, floatingSplit } from "./internals";
+import { FileExplorerView, floatingSplit, isUserIgnored } from "./internals";
 
 export type LogLevel = "INFO" | "PASS" | "FAIL";
 export interface LogEntry {
@@ -24,7 +23,6 @@ export default class PageStrider extends Plugin {
    */
   override settings: StriderSettings = { ...DEFAULT_SETTINGS };
   entries: LogEntry[] = [];
-  editorMode: "unknown" | "embedded" | "fallback" = "unknown";
   lastOrderMethod = "unknown";
   lastExitReason: string | null = null;
   testing = false;
@@ -40,11 +38,12 @@ export default class PageStrider extends Plugin {
   lastSortOrder: string | null = null;
   /** True once the notes emptied by an update from 1.1.x or earlier have been looked for (1.2.1). */
   recoveryChecked = false;
+  /** Rebuilds the open views once settings stop changing (a slider sends a value for every step). */
+  requestRefreshViews = debounce(() => this.refreshViews(), 300, true);
 
   override async onload(): Promise<void> {
     const loadedAt = Date.now();
     this.entries = [];
-    this.editorMode = "unknown";
     this.lastOrderMethod = "unknown";
     this.testing = false;
     this.layoutReady = false;
@@ -95,15 +94,25 @@ export default class PageStrider extends Plugin {
       id: "open-current-in-tab",
       name: t("openCurrentInTab"),
       checkCallback: (checking: boolean) => this.withActiveView(checking, (v) => {
-        if (v.current) void v.openInTab(v.current, "tab");
+        if (v.current) void v.openInTab(v.current.file, "tab");
       })
+    });
+    this.addCommand({
+      id: "find-in-page",
+      name: t("findInPage"),
+      checkCallback: (checking: boolean) => this.withActiveView(checking, (v) => v.openFind())
+    });
+    this.addCommand({
+      id: "combine-notes",
+      name: t("combineNotes"),
+      checkCallback: (checking: boolean) => this.withActiveView(checking, (v) => void v.combineToNote())
     });
     this.addCommand({ id: "self-test", name: t("runSelfTest"), callback: () => void this.runSelfTest() });
     this.addCommand({ id: "copy-report", name: t("copyReport"), callback: () => void this.copyReport() });
     this.registerEvent(
       this.app.workspace.on("file-menu", (menu, file) => {
         if (file instanceof TFolder) {
-          const first = this.orderProvider.notes({ parent: file }, false)[0];
+          const first = this.orderProvider.notes({ parent: file }, false, this.noteFilter())[0];
           if (!first) return;
           menu.addItem((i) => i.setTitle(t("menuOpenFolder")).setIcon("scroll-text").onClick(() => void this.openView(first)));
         } else if (file instanceof TFile && file.extension === "md") {
@@ -123,6 +132,9 @@ export default class PageStrider extends Plugin {
     }));
     this.app.workspace.onLayoutReady(() => {
       this.layoutReady = true;
+      // Continuous tabs present at load mean Page Strider was in use before this load (restored from the layout, or
+      // left open by the version being updated). Only then can an older version have emptied a note while unloading.
+      const hadContinuousTabs = this.app.workspace.getLeavesOfType(VIEW_TYPE).length > 0;
       this.patchLeafOpenFile();
       this.registerEvent(this.app.vault.on("create", (f) => {
         if (f instanceof TFile && !this.testing) {
@@ -138,16 +150,15 @@ export default class PageStrider extends Plugin {
       }));
       this.convertAllMarkdownLeaves();
       this.patchExplorer();
-      const d = diagnoseEmbeddedEditor(this.app);
-      if (d.ok) {
-        this.editorMode = "embedded";
-        this.log("INFO", "Self-check: embedded editor available");
-      } else {
-        this.editorMode = "fallback";
-        this.log("FAIL", `Self-check: embedded editor unavailable (${d.error}); editing will use the plain-text editor`);
-      }
       this.lastSortOrder = this.orderProvider.readSortOrder();
-      if (!this.recoveryChecked) void this.offerRecovery(loadedAt);
+      if (!this.recoveryChecked) {
+        if (hadContinuousTabs) void this.offerRecovery(loadedAt);
+        else {
+          // A new installation (or one with no continuous tab open): nothing can have been emptied by an update.
+          this.recoveryChecked = true;
+          void this.saveSettings();
+        }
+      }
     });
     this.log("INFO", `Loaded Page Strider ${this.manifest.version}, Obsidian apiVersion=${apiVersion}`);
   }
@@ -156,9 +167,6 @@ export default class PageStrider extends Plugin {
     this.leafUnpatch = null;
     this.explorerUnpatch?.();
     this.explorerUnpatch = null;
-    // Save what is being edited before the editors are disposed of (1.2.0: before, the note could be saved empty).
-    for (const v of this.getViews()) v.saveNow();
-    for (const ed of [...liveEditors]) ed.destroy();
     this.recentlyCreated.clear();
   }
   runSelfTest(): Promise<void> {
@@ -193,6 +201,11 @@ export default class PageStrider extends Plugin {
   }
   refreshViews(): void {
     for (const v of this.getViews()) void v.refresh();
+  }
+  /** Which notes a continuous view includes: excluded files are left out when the setting says so. */
+  noteFilter(): (f: TFile) => boolean {
+    if (!this.settings.skipExcluded) return () => true;
+    return (f) => !isUserIgnored(this.app, f.path);
   }
   withActiveView(checking: boolean, fn: (v: StriderView) => void): boolean {
     const v = this.app.workspace.getActiveViewOfType(StriderView);
@@ -274,11 +287,6 @@ export default class PageStrider extends Plugin {
       this.normalLeaves.set(leaf, file);
       return false;
     }
-    const rawSub = openState?.eState?.subpath;
-    if ((typeof rawSub === "string" && rawSub.startsWith("#^")) || openState?.eState?.match) {
-      this.normalLeaves.set(leaf, file);
-      return false;
-    }
     return true;
   }
   /** Wraps WorkspaceLeaf.openFile so notes open directly in continuous view. */
@@ -295,7 +303,9 @@ export default class PageStrider extends Plugin {
           const active = openState?.active ?? true;
           const rawSub = openState?.eState?.subpath;
           const subpath = typeof rawSub === "string" ? rawSub : void 0;
-          const state: StriderState = { file: file.path, offset: 0, subpath };
+          // A line (outline, backlinks) or a search match: shown at the top of the continuous view.
+          const line = lineFromEphemeral(openState?.eState);
+          const state: StriderState = { file: file.path, offset: 0, subpath, ...(line !== null ? { line } : {}) };
           await this.setViewState({ type: VIEW_TYPE, active, state: { ...state } }, openState?.eState);
           return;
         }
@@ -327,10 +337,6 @@ export default class PageStrider extends Plugin {
     }
     const rawSub = leaf.getViewState().state?.subpath;
     const subpath = typeof rawSub === "string" ? rawSub : undefined;
-    if (subpath?.startsWith("#^")) {
-      this.normalLeaves.set(leaf, file);
-      return;
-    }
     const isActive = this.app.workspace.getActiveViewOfType(MarkdownView)?.leaf === leaf;
     this.convertingLeaves.add(leaf);
     window.setTimeout(() => void (async () => {
@@ -345,16 +351,18 @@ export default class PageStrider extends Plugin {
       }
     })(), 0);
   }
-  /** Toggles the current tab between continuous and normal view. */
-  async toggleCurrent(view: StriderView | null = null): Promise<void> {
-    let sv = view ?? this.app.workspace.getActiveViewOfType(StriderView);
-    if (!sv) {
-      const target = this.getTargetMainLeaf();
-      if (target?.view instanceof StriderView) sv = target.view;
+  /**
+   * Toggles a tab between continuous and normal view (the active tab when none is given). Going back to continuous
+   * view keeps the place: the line at the top of the normal view is shown at the top.
+   */
+  async toggleCurrent(view: StriderView | null = null, target: WorkspaceLeaf | null = null): Promise<void> {
+    let sv = view ?? (target?.view instanceof StriderView ? target.view : target ? null : this.app.workspace.getActiveViewOfType(StriderView));
+    if (!sv && !target) {
+      const t2 = this.getTargetMainLeaf();
+      if (t2?.view instanceof StriderView) sv = t2.view;
     }
     if (sv) {
       const file2 = sv.current?.file;
-      await sv.exitEdit("switch to normal view");
       const leaf = sv.leaf;
       if (file2) {
         this.normalLeaves.set(leaf, file2);
@@ -362,18 +370,20 @@ export default class PageStrider extends Plugin {
       }
       return;
     }
-    let leaf: WorkspaceLeaf | null = this.app.workspace.getActiveViewOfType(MarkdownView)?.leaf ?? null;
+    let leaf: WorkspaceLeaf | null = target ?? this.app.workspace.getActiveViewOfType(MarkdownView)?.leaf ?? null;
     if (!leaf) {
-      const target = this.getTargetMainLeaf();
-      if (target && this.getMarkdownLeafFile(target)) leaf = target;
+      const t2 = this.getTargetMainLeaf();
+      if (t2 && this.getMarkdownLeafFile(t2)) leaf = t2;
     }
     const file = this.getMarkdownLeafFile(leaf);
     if (!leaf || !file || file.extension !== "md") {
       new Notice(t("noticeOpenNoteFirst"));
       return;
     }
+    const line = leaf.view instanceof MarkdownView ? topLineOf(leaf.view) : null;
     this.normalLeaves.delete(leaf);
-    await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { file: file.path, offset: 0 } });
+    const state: StriderState = { file: file.path, offset: 0, ...(line !== null && line > 0 ? { line } : {}) };
+    await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { ...state } });
   }
   async openView(file: TFile, extraState: StriderState = {}): Promise<WorkspaceLeaf> {
     const leaf = this.app.workspace.getLeaf("tab");
@@ -427,7 +437,6 @@ export default class PageStrider extends Plugin {
   reportText(fromIndex = 0): string {
     const head = [
       `Page Strider ${this.manifest.version} / apiVersion ${apiVersion}`,
-      `Editor: ${this.editorMode === "embedded" ? "embedded" : this.editorMode === "fallback" ? "plain-text fallback" : "unknown"}`,
       `Order: ${this.lastOrderMethod} (sort setting=${this.orderProvider.readSortOrder() ?? "unreadable"})`,
       `Settings: ${JSON.stringify(this.settings)}`
     ];
@@ -442,4 +451,11 @@ export default class PageStrider extends Plugin {
       new Notice(t("noticeReportCopyFailed"));
     }
   }
+}
+
+/** The line at the top of a normal view (source or reading mode), from its public ephemeral state. */
+function topLineOf(view: MarkdownView): number | null {
+  const e: unknown = view.getEphemeralState();
+  const scroll = e && typeof e === "object" ? (e as { scroll?: unknown }).scroll : undefined;
+  return typeof scroll === "number" && Number.isFinite(scroll) ? Math.max(0, Math.floor(scroll)) : null;
 }

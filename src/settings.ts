@@ -15,8 +15,8 @@ export interface StriderSettings {
   showHeader: boolean;
   /** Show frontmatter */
   showFrontmatter: boolean;
-  /** Stop editing when the note scrolls far off screen */
-  autoExitOffscreen: boolean;
+  /** Leave out notes matched by Settings → Files and links → Excluded files */
+  skipExcluded: boolean;
   /** Large note threshold, in characters */
   largeNoteChars: number;
 }
@@ -28,9 +28,12 @@ export const DEFAULT_SETTINGS: StriderSettings = {
   keepRendered: 3,
   showHeader: true,
   showFrontmatter: false,
-  autoExitOffscreen: true,
+  skipExcluded: true,
   largeNoteChars: 5e4,
 };
+
+/** The smallest large note threshold accepted, in characters. */
+export const MIN_LARGE_NOTE_CHARS = 1000;
 
 /** Merges saved data over the defaults, keeping only known keys whose type matches. */
 export function mergeSettings(data: unknown): StriderSettings {
@@ -41,6 +44,7 @@ export function mergeSettings(data: unknown): StriderSettings {
   for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof StriderSettings)[]) {
     if (typeof src[key] === typeof DEFAULT_SETTINGS[key]) target[key] = src[key];
   }
+  if (!Number.isFinite(out.largeNoteChars) || out.largeNoteChars < MIN_LARGE_NOTE_CHARS) out.largeNoteChars = DEFAULT_SETTINGS.largeNoteChars;
   return out;
 }
 
@@ -73,9 +77,10 @@ export class StriderSettingTab extends PluginSettingTab {
   /** The settings, shared by the declarative API (1.13.0 and later) and display() (earlier versions). */
   private rows(): SettingRow[] {
     const s = this.plugin.settings;
+    // Views are rebuilt once the setting stops changing, not on every step of a slider or every key typed.
     const save = async () => {
       await this.plugin.saveSettings();
-      this.plugin.refreshViews();
+      this.plugin.requestRefreshViews();
     };
     return [
       {
@@ -134,6 +139,7 @@ export class StriderSettingTab extends PluginSettingTab {
       },
       {
         name: t("setFrontmatterName"),
+        desc: t("setFrontmatterDesc"),
         build: (setting) => {
           setting.addToggle((tg) => tg.setValue(s.showFrontmatter).onChange(async (v) => {
             s.showFrontmatter = v;
@@ -142,11 +148,11 @@ export class StriderSettingTab extends PluginSettingTab {
         },
       },
       {
-        name: t("setAutoExitName"),
-        desc: t("setAutoExitDesc"),
+        name: t("setExcludedName"),
+        desc: t("setExcludedDesc"),
         build: (setting) => {
-          setting.addToggle((tg) => tg.setValue(s.autoExitOffscreen).onChange(async (v) => {
-            s.autoExitOffscreen = v;
+          setting.addToggle((tg) => tg.setValue(s.skipExcluded).onChange(async (v) => {
+            s.skipExcluded = v;
             await save();
           }));
         },
@@ -155,13 +161,30 @@ export class StriderSettingTab extends PluginSettingTab {
         name: t("setLargeName"),
         desc: t("setLargeDesc"),
         build: (setting) => {
-          setting.addText((tx) => tx.setValue(String(s.largeNoteChars)).onChange(async (v) => {
-            const n = parseInt(v, 10);
-            if (Number.isFinite(n) && n >= 1e3) {
+          setting.addText((tx) => {
+            tx.inputEl.type = "number";
+            tx.inputEl.min = String(MIN_LARGE_NOTE_CHARS);
+            tx.inputEl.step = "1000";
+            tx.setValue(String(s.largeNoteChars)).onChange(async (v) => {
+              const n = Number(v.trim());
+              const ok = Number.isInteger(n) && n >= MIN_LARGE_NOTE_CHARS;
+              // A value that cannot be used is marked, and explained, instead of being dropped silently.
+              tx.inputEl.toggleClass("ps-invalid", !ok);
+              tx.inputEl.setAttr("aria-invalid", ok ? "false" : "true");
+              tx.inputEl.title = ok ? "" : t("setLargeInvalid", MIN_LARGE_NOTE_CHARS.toLocaleString());
+              if (!ok) return;
               s.largeNoteChars = n;
               await save();
-            }
-          }));
+            });
+            // On leaving the field, an unusable value is replaced by the one in use.
+            tx.inputEl.addEventListener("blur", () => {
+              if (!tx.inputEl.hasClass("ps-invalid")) return;
+              tx.setValue(String(s.largeNoteChars));
+              tx.inputEl.removeClass("ps-invalid");
+              tx.inputEl.setAttr("aria-invalid", "false");
+              tx.inputEl.title = "";
+            });
+          });
         },
       },
     ];

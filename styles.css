@@ -31,11 +31,6 @@
   margin-bottom: 4px;
 }
 .ps-frame-body { cursor: text; min-height: 1.5em; }
-.ps-frame.ps-is-editing .ps-frame-body {
-  outline: 2px solid var(--interactive-accent);
-  outline-offset: 8px;
-  border-radius: var(--radius-s, 4px);
-}
 .ps-empty-note, .ps-marker, .ps-empty { color: var(--text-faint); }
 .ps-marker {
   text-align: center;
@@ -44,36 +39,71 @@
 }
 .ps-more { margin-top: 12px; }
 .ps-error { color: var(--text-error); }
-.ps-frontmatter { margin-bottom: 12px; opacity: 0.8; }
 /* Two classes, so it wins over the single-class rules above without !important. */
 .ps-view .ps-hidden { display: none; }
-.ps-fallback-editor {
-  width: 100%;
-  min-height: 6em;
-  resize: none;
-  font-family: var(--font-monospace);
-  font-size: var(--font-text-size);
-  line-height: var(--line-height-normal);
-  background: transparent;
-  border: none;
-  box-shadow: none;
-  padding: 0;
-  field-sizing: content; /* grow with the text */
-}
-.ps-fallback-editor.ps-autosize { height: var(--ps-fallback-height, auto); }
-/* Hidden field that keeps the soft keyboard open while the in-place editor is created (mobile). */
-.ps-keyboard-primer {
-  position: fixed;
+/* Find in page: a bar that stays at the top while the page scrolls. */
+.ps-view .ps-find {
+  position: sticky;
   top: 0;
-  left: 0;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  border: 0;
-  opacity: 0;
-  font-size: 16px; /* below 16px, iOS zooms in on focus */
-  pointer-events: none;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-1, 4px);
+  max-width: var(--file-line-width, 700px);
+  margin: 0 auto;
+  padding: var(--size-4-2, 8px) 0;
+  background-color: var(--background-primary);
+  border-bottom: 1px solid var(--background-modifier-border);
 }
+.ps-find-input { flex: 1; min-width: 0; }
+.ps-find-count {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+::highlight(ps-find) { background-color: rgba(var(--color-yellow-rgb, 224, 222, 113), 0.35); }
+::highlight(ps-find-current) {
+  background-color: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+/* Where the note is in the reading order, next to its title. */
+.ps-frame-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--size-4-3, 12px);
+}
+.ps-frame-folder { flex-basis: 100%; }
+.ps-frame-title { flex: 1; min-width: 0; }
+.ps-frame-title:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-s, 4px);
+}
+.ps-frame-pos {
+  color: var(--text-faint);
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* Properties, as a table above the note. */
+.ps-properties { margin-bottom: 12px; font-size: var(--font-ui-small); }
+.ps-properties table { border-collapse: collapse; width: 100%; }
+.ps-properties th {
+  text-align: start;
+  vertical-align: top;
+  font-weight: var(--font-normal, 400);
+  color: var(--text-muted);
+  width: 30%;
+  padding: 2px 12px 2px 0;
+  border: none;
+}
+.ps-properties td { padding: 2px 0; border: none; }
+.ps-property-value { margin-inline-end: 8px; }
+.ps-property-value > p { display: inline; margin: 0; }
+/* A settings value that cannot be used. */
+input.ps-invalid { border-color: var(--text-error); }
 
 /* 1.2.1: notes emptied by an update from 1.1.x or earlier, offered back. */
 .ps-recover-list {

@@ -10,8 +10,12 @@ It suits notes whose order means something: daily notes, meeting notes, chapters
 
 - **Continuous reading.** Neighboring notes load as you approach the top or bottom of the page, and distant notes are unrendered to keep memory use low.
 - **File explorer order.** The reading order follows the file explorer's sort setting (name, modified time or created time, ascending or descending). Change the sort, and the page rebuilds around the note you are reading.
-- **Edit in the normal editor.** Click a note's text and the tab switches to Obsidian's normal editor for that note, with the cursor on the line you clicked. Every editor feature, command and plugin works there as usual. Run **Toggle continuous and normal view** to return to the continuous view.
-- **Checkboxes and links work while reading.** Task checkboxes toggle directly, and internal links open as usual.
+- **Edit in the normal editor.** Click a note's text and the tab switches to Obsidian's normal editor for that note, with the cursor on the line you clicked. Every editor feature, command and plugin works there as usual. Run **Toggle continuous and normal view** to return to the continuous view, at the place the editor was showing.
+- **Find in the page.** Press `Ctrl/Cmd+F` (or use the search icon at the top right) to search every note in the page. Matches are highlighted, and `Enter` / `Shift+Enter` move through them, loading other notes as needed.
+- **Works with the rest of Obsidian.** The note on screen is Obsidian's active note, so the outline, backlinks, bookmarks, "Reveal file in navigation" and other plugins follow it as you scroll. Links to a heading or block, outline and backlink entries, and search results open at the right place in the continuous view.
+- **Note titles act like files.** Right-click a title for the file menu (rename, delete, move, open to the right, and what other plugins add); drag a title into a note to link to it. The same file menu is in the view's **More options** menu.
+- **Checkboxes and links work while reading.** Task checkboxes toggle directly, and internal links and tags open as usual. Each note shows its place in the reading order (for example `3 / 12`).
+- **Combine into one note.** **Combine notes into one note** writes the notes in the page into a new note, each under its title as a heading, ready to print or export to PDF with Obsidian.
 
 ## How it behaves by default
 
@@ -40,6 +44,9 @@ Newly created notes open in the normal view so you can type the title right away
 | Click a note's text | Opens that note in the normal editor, in the same tab, at the line clicked |
 | **Toggle continuous and normal view** | Returns from the normal editor to the continuous view |
 | Click a note's title | Opens the note in a normal tab |
+| Right-click a note's title | Shows the note's file menu |
+| Drag a note's title | Drop it into a note to link to it, or onto a tab to open it |
+| `Ctrl/Cmd+F` | Finds text in the notes of the page |
 | Right-click a folder → **Open folder in continuous view** | Starts from the first note in the folder |
 | Right-click a note → **Open continuous view from this note** | Starts from that note in a new tab |
 
@@ -53,6 +60,8 @@ None of the commands have default hotkeys. You can assign them in **Settings →
 
 - **Toggle continuous and normal view**
 - **Open continuous view from this note in a new tab**
+- **Find in continuous view**
+- **Combine notes into one note**
 - **Go to next note** / **Go to previous note**
 - **Open current note in a normal tab**
 - **Run self-test**
@@ -67,8 +76,8 @@ None of the commands have default hotkeys. You can assign them in **Settings →
 | Preload distance | 1 screen | How early the next note is loaded |
 | Notes kept rendered | 3 | Notes farther away than this are unrendered to save memory |
 | Show note titles | On | Show each note's title above it |
-| Show frontmatter | Off | Show each note's frontmatter as YAML |
-| Stop editing when the note scrolls away | On | Save and return to reading when the edited note scrolls far off screen |
+| Show properties | Off | Show each note's properties above it, as a table |
+| Skip excluded files | On | Leave out notes matched by **Settings → Files and links → Excluded files** (a note you open yourself is always shown) |
 | Large note threshold | 50,000 characters | Longer notes show only their beginning, with a button to show the rest |
 
 The interface follows Obsidian's language setting. It is available in English, Chinese (Simplified and Traditional), French, German, Indonesian, Italian, Japanese, Korean, Portuguese (Brazil), Russian, Spanish, Turkish, Ukrainian and Vietnamese. Other languages show English. When Obsidian is set to Portuguese (Portugal), the Brazilian Portuguese text is shown.
@@ -76,19 +85,18 @@ The interface follows Obsidian's language setting. It is available in English, C
 ## Compatibility and limitations
 
 - **Mobile.** Mobile support is new in 1.1.0. On iOS, inserting the previous note while a fast upward scroll is still coasting can stop the scroll; scroll again to continue. If you find other problems on a phone or tablet, please report them with the diagnostic report.
-- **Private APIs.** Obsidian has no public API for three things Page Strider needs, so it relies on internal APIs for them:
-  - reading the file explorer's sort order
-  - creating the embedded editor used for editing in place
+- **Private APIs.** Obsidian has no public API for two things Page Strider needs, so it relies on internal APIs for them:
+  - reading the file explorer's sort order (if it cannot be read, notes are ordered by name)
   - changing how notes open, so that they open in continuous view
 
-  An Obsidian update could break any of these. If the embedded editor cannot be created, Page Strider switches to a plain-text editor, and reading keeps working. After updating Obsidian, you can run **Run self-test** to check that everything still works.
+  A few smaller features also use internal APIs, each with a fallback: telling Obsidian which note is on screen (falls back to announcing it with the public "file-open" event), checking **Excluded files** (falls back to showing every note), renaming from a menu (falls back to opening the note) and dragging a title (falls back to dragging a link as text). An Obsidian update could break any of these. After updating Obsidian, you can run **Run self-test** to check that everything still works.
 - **Custom sorting plugins.** Plugins that keep their own manual order, such as Custom File Explorer sorting, are not supported. Page Strider follows Obsidian's built-in sort settings.
-- **Vim mode.** With Vim key bindings turned on, `Esc` is left to Vim. Click outside the note to stop editing.
-- **Not yet tested:** Japanese and other IME input while editing, and macOS and Windows separately.
+- **Find in page** highlights matches with the CSS Custom Highlight API. Where it is not available, only the current match is shown, as a selection.
+- **Not yet tested:** Windows and Linux separately (tested on macOS).
 
 ## Self-test
 
-**Run self-test** creates a temporary folder with 30 test notes, then checks scrolling, editing, saving, checkboxes, renaming and deleting inside that folder only. It copies a report to the clipboard and moves the test folder to the trash, following your **Deleted files** setting.
+**Run self-test** creates a temporary folder with 30 test notes, then checks scrolling, finding, links to blocks, the title menu, opening a note in the editor at the line clicked and coming back to the same place, checkboxes, renaming, deleting and combining inside that folder only. It copies a report to the clipboard and moves the test folder to the trash, following your **Deleted files** setting.
 
 ## If notes became empty after updating
 
@@ -96,7 +104,7 @@ Versions 1.1.x and earlier could save a note you were editing in the continuous 
 
 ## Privacy
 
-Page Strider makes no network requests and collects no telemetry. It reads and writes only notes in your vault: the notes you view or edit, and the temporary folder used by the self-test. After an update from 1.1.x or earlier it reads, once, the File recovery snapshots of notes that just became empty.
+Page Strider makes no network requests and collects no telemetry. It reads and writes only notes in your vault: the notes you view, the checkboxes you tick, the note created by **Combine notes into one note**, and the temporary folder used by the self-test. After an update from 1.1.x or earlier it reads, once, the File recovery snapshots of notes that just became empty.
 
 **Run self-test** and **Copy diagnostic report** write a plain-text report to the clipboard so you can share it. The report contains the plugin and Obsidian versions, the plugin's settings and its own log.
 
@@ -107,6 +115,8 @@ npm install
 npm run build   # production build to main.js
 npm run dev     # rebuild on change
 npm run lint    # lint with eslint-plugin-obsidianmd
+npm run check   # type-check
+npm test        # unit tests (Node's test runner)
 ```
 
 The source is in `src/`. The release build bundles everything into `main.js`.
@@ -115,4 +125,4 @@ The source is in `src/`. The release build bundles everything into `main.js`.
 
 [MIT](LICENSE) © 2026 Matthew
 
-Page Strider includes [monkey-around](https://github.com/pjeby/monkey-around) (ISC). Its in-place editor uses a technique adapted from [Embeddable CM Markdown Editor](https://gist.github.com/Fevol/caa478ce303e69eabede7b12b2323838) by Fevol and mgmeyers (MIT). For details, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Page Strider includes [monkey-around](https://github.com/pjeby/monkey-around) (ISC). For details, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

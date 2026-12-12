@@ -1,61 +1,33 @@
-import { App, Component, ItemView, Keymap, MarkdownRenderer, Modal, Notice, PaneType, Platform, TAbstractFile, TFile, TFolder, ViewStateResult, WorkspaceLeaf } from "obsidian";
-import { EditorOptions, FallbackEditor, NoteEditor, getEmbeddedEditorClass } from "./editor";
+import {
+  Component, FileView, Keymap, MarkdownRenderer, Menu, Notice, PaneType, Platform, Scope, TAbstractFile, TFile, TFolder,
+  ViewStateResult, WorkspaceLeaf, debounce, normalizePath, parseYaml, setIcon,
+} from "obsidian";
 import { t } from "./i18n";
-import { errorMessage, isElement, isNode, openGlobalSearch, updateLeafHeader, viewTitleEl } from "./internals";
+import {
+  errorMessage, isElement, isUserIgnored, loadViewFile, openGlobalSearch, promptForFileRename, startFileDrag,
+  updateLeafHeader, viewTitleEl,
+} from "./internals";
 import type { OrderBase } from "./order";
 import type PageStrider from "./main";
 import type { StriderSettings } from "./settings";
+import {
+  combineNotes, findAll, lineAtIndex, lineOfBlockText, normalizeSpace, probeForLine, splitFrontmatter, toggleTaskLine,
+} from "./text";
 
 export const VIEW_TYPE = "page-strider";
-const SAVE_DELAY_MS = 800;
-export function splitFrontmatter(text: string): { fm: string; body: string; fmLines: number } {
-  const m = text.match(/^---\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/);
-  if (!m) return { fm: "", body: text, fmLines: 0 };
-  return { fm: m[0], body: text.slice(m[0].length), fmLines: (m[0].match(/\n/g) ?? []).length };
-}
-type ConflictChoice = "mine" | "theirs";
 
-class ConflictModal extends Modal {
-  file: TFile;
-  onChoose: (choice: ConflictChoice) => void;
-  chosen: boolean;
+/**
+ * Notes kept in the page (rendered or as placeholders) beyond the rendered ones, on each side. Farther notes are
+ * taken out of the page altogether, so a long session does not keep thousands of elements; they are loaded again
+ * when scrolled back to.
+ */
+const DOM_BUFFER = 10;
+/** Block elements that hold the text of one line or paragraph of a rendered note. */
+const BLOCK_SELECTOR = "p, li, h1, h2, h3, h4, h5, h6, td, th, pre, blockquote, .callout-title, dt, dd";
+/** Space kept above a note's heading, line or search match scrolled to the top. */
+const TOP_MARGIN = 12;
 
-  constructor(app: App, file: TFile, onChoose: (choice: ConflictChoice) => void) {
-    super(app);
-    this.file = file;
-    this.onChoose = onChoose;
-    this.chosen = false;
-  }
-  override onOpen(): void {
-    const { contentEl } = this;
-    this.titleEl.setText(t("conflictTitle"));
-    contentEl.createEl("p", {
-      text: t("conflictBody", this.file.basename)
-    });
-    const row = contentEl.createDiv({ cls: "modal-button-container" });
-    const mine = row.createEl("button", { text: t("conflictKeepMine"), cls: "mod-cta" });
-    const theirs = row.createEl("button", { text: t("conflictLoadTheirs") });
-    mine.onclick = () => {
-      this.chosen = true;
-      this.onChoose("mine");
-      this.close();
-    };
-    theirs.onclick = () => {
-      this.chosen = true;
-      this.onChoose("theirs");
-      this.close();
-    };
-  }
-  override onClose(): void {
-    if (!this.chosen) {
-      this.chosen = true;
-      this.onChoose("mine");
-    }
-    this.contentEl.empty();
-  }
-}
-
-export type FrameState = "empty" | "rendered" | "placeholder" | "editing" | "destroyed";
+export type FrameState = "empty" | "rendered" | "placeholder" | "destroyed";
 
 /** One note in the continuous view. */
 export interface Frame {
@@ -64,24 +36,13 @@ export interface Frame {
   header: HTMLDivElement;
   folderEl: HTMLDivElement;
   titleEl: HTMLDivElement;
+  posEl: HTMLDivElement;
   body: HTMLDivElement;
   state: FrameState;
   component: Component | null;
   token: number;
   showAll: boolean;
   fmLines: number;
-}
-
-/** The note being edited in place. */
-interface EditSession {
-  frame: Frame;
-  editor: NoteEditor;
-  timer: number | null;
-  lastSaved: string | null;
-  conflict: boolean;
-  saving: boolean;
-  saveFailed: boolean;
-  modal: Modal | null;
 }
 
 interface Anchor {
@@ -94,7 +55,40 @@ export interface StriderState {
   file?: string | null;
   offset?: number;
   subpath?: string | null;
+  /** A line of the note (0-based) to show at the top, for example the line the normal editor was showing. */
+  line?: number;
   crossFolders?: boolean;
+}
+
+/** Where in a note to scroll to: a heading or block (subpath), or a line. */
+export interface Target {
+  subpath?: string | null;
+  line?: number | null;
+}
+
+/** Reads a frame's state afresh (it can change during an await, which type narrowing does not see). */
+function isDestroyed(f: Frame): boolean {
+  return f.state === "destroyed";
+}
+function isRendered(f: Frame): boolean {
+  return f.state === "rendered";
+}
+
+/** A property value as text: lists are split by the caller, objects are shown as JSON. */
+function propertyText(item: unknown): string {
+  if (item === null || item === undefined) return "";
+  if (typeof item === "string") return item;
+  if (typeof item === "number" || typeof item === "boolean" || typeof item === "bigint") return item.toString();
+  try {
+    return JSON.stringify(item) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** The CSS Custom Highlight registry of a window, where available. */
+function highlightRegistry(win: Window): HighlightRegistry | null {
+  return (win as unknown as { CSS?: { highlights?: HighlightRegistry } }).CSS?.highlights ?? null;
 }
 
 export function readState(state: unknown): StriderState {
@@ -104,74 +98,86 @@ export function readState(state: unknown): StriderState {
   if (typeof s.file === "string") out.file = s.file;
   if (typeof s.offset === "number") out.offset = s.offset;
   if (typeof s.subpath === "string") out.subpath = s.subpath;
+  if (typeof s.line === "number" && Number.isFinite(s.line)) out.line = s.line;
   if (typeof s.crossFolders === "boolean") out.crossFolders = s.crossFolders;
   return out;
 }
 
+/**
+ * The line (0-based) an ephemeral state points at: `line` (outline, backlinks, "go to line") or the first `match`
+ * of a search result.
+ */
+export function lineFromEphemeral(eState: unknown): number | null {
+  if (!eState || typeof eState !== "object") return null;
+  const e = eState as { line?: unknown; match?: unknown };
+  if (typeof e.line === "number" && Number.isFinite(e.line)) return Math.max(0, Math.floor(e.line));
+  const m = e.match as { content?: unknown; matches?: unknown } | undefined;
+  if (m && typeof m.content === "string" && Array.isArray(m.matches)) {
+    const first: unknown = m.matches[0];
+    if (Array.isArray(first) && typeof first[0] === "number") return lineAtIndex(m.content, first[0]);
+  }
+  return null;
+}
 
-export class StriderView extends ItemView {
+/** Search inside the page (the find bar). */
+interface FindState {
+  query: string;
+  /** Notes in reading order whose text contains the query. */
+  notes: TFile[];
+  noteIdx: number;
+  matchIdx: number;
+  /** Bumped by every new search, so that an older search that is still reading notes stops. */
+  gen: number;
+}
+
+export class StriderView extends FileView {
   plugin: PageStrider;
-  frames: Frame[];
-  order: TFile[];
-  startPath: string | null;
-  pendingState: StriderState | null;
-  started: boolean;
-  current: Frame | null;
-  anchor: Anchor | null;
-  editing: EditSession | null;
-  exitPromise: Promise<void> | null;
-  savePromise: Promise<void>;
-  filling: boolean;
-  reordering: boolean;
-  reorderQueued: boolean;
-  smoothScrolling: boolean;
-  smoothTimer: number | null;
-  rafPending: boolean;
-  reorderTimer: number | null;
-  domReady: boolean;
-  overrideCrossFolders: boolean | null;
-  startGen: number;
-  scopeFolder: TFolder | null;
-  reorderDeferred: boolean;
-  lastGoodState: { file: string; offset: number } | null;
+  frames: Frame[] = [];
+  order: TFile[] = [];
+  orderIndex = new Map<TFile, number>();
+  startPath: string | null = null;
+  pendingState: StriderState | null = null;
+  started = false;
+  current: Frame | null = null;
+  anchor: Anchor | null = null;
+  filling = false;
+  reordering = false;
+  reorderQueued = false;
+  smoothScrolling = false;
+  smoothTimer: number | null = null;
+  rafPending = false;
+  reorderTimer: number | null = null;
+  domReady = false;
+  overrideCrossFolders: boolean | null = null;
+  startGen = 0;
+  scopeFolder: TFolder | null = null;
+  lastGoodState: { file: string; offset: number } | null = null;
+  find: FindState = { query: "", notes: [], noteIdx: 0, matchIdx: 0, gen: 0 };
+  findOpen = false;
+  paintPending = false;
   declare scroller: HTMLElement;
   declare topMarker: HTMLDivElement;
   declare framesEl: HTMLDivElement;
   declare bottomMarker: HTMLDivElement;
   declare emptyEl: HTMLDivElement;
+  declare findEl: HTMLDivElement;
+  declare findInput: HTMLInputElement;
+  declare findCount: HTMLDivElement;
   declare ro: ResizeObserver;
-  /** Header action that ends editing; shown on mobile, where there is no Esc key. */
-  doneEl: HTMLElement | null = null;
-  /** Hidden text field focused during a tap on mobile, so the soft keyboard opens (see primeKeyboard). */
-  keyboardPrimer: HTMLTextAreaElement | null = null;
 
   constructor(leaf: WorkspaceLeaf, plugin: PageStrider) {
     super(leaf);
     this.plugin = plugin;
-    this.frames = [];
-    this.order = [];
-    this.startPath = null;
-    this.pendingState = null;
-    this.started = false;
-    this.current = null;
-    this.anchor = null;
-    this.editing = null;
-    this.exitPromise = null;
-    this.savePromise = Promise.resolve();
-    this.filling = false;
-    this.reordering = false;
-    this.reorderQueued = false;
-    this.smoothScrolling = false;
-    this.smoothTimer = null;
-    this.rafPending = false;
-    this.reorderTimer = null;
-    this.domReady = false;
+    // The view follows the note on screen as its file (so Obsidian's panes and commands see it), and it stays open
+    // without one (for example while the note on screen is being deleted).
+    this.allowNoFile = true;
     this.navigation = true;
-    this.overrideCrossFolders = null;
-    this.startGen = 0;
-    this.scopeFolder = null;
-    this.reorderDeferred = false;
-    this.lastGoodState = null;
+    // Mod+F searches the page, as it searches the note in the normal view.
+    this.scope = new Scope(this.app.scope);
+    this.scope.register(["Mod"], "f", () => {
+      this.openFind();
+      return false;
+    });
   }
   get settings(): StriderSettings {
     return this.plugin.settings;
@@ -185,14 +191,20 @@ export class StriderView extends ItemView {
   override getIcon(): string {
     return "scroll-text";
   }
-  getDisplayText(): string {
+  override getDisplayText(): string {
     return this.current ? t("continuousSuffix", this.current.file.basename) : t("pluginName");
+  }
+  override canAcceptExtension(): boolean {
+    return false;
   }
   // ---------- View state ----------
   override getState(): Record<string, unknown> {
     const extra: StriderState = this.overrideCrossFolders !== null ? { crossFolders: this.overrideCrossFolders } : {};
     const f = this.current ?? this.frames[0];
-    if (!f) return { file: this.pendingState?.file ?? this.startPath, ...extra };
+    if (!f) {
+      const file = this.pendingState?.file ?? this.startPath;
+      return file ? { file, ...extra } : { ...extra };
+    }
     const visible = !!this.scroller?.clientHeight;
     // A background tab cannot be measured (it reads 0), so return the last measured position.
     if (!visible && this.lastGoodState?.file === f.file.path) return { ...this.lastGoodState, ...extra };
@@ -206,47 +218,112 @@ export class StriderView extends ItemView {
     if (typeof state.crossFolders === "boolean") {
       this.overrideCrossFolders = state.crossFolders;
     }
-    if (state.file) {
-      if (!this.domReady) {
-        this.pendingState = state;
-      } else if (!this.started || state.file !== this.current?.file.path) {
-        // Moving to another note in the same tab should be recorded in back/forward history.
-        if (this.started && result) result.history = true;
-        await this.start(state.file, state.offset ?? 0, state.subpath ?? null);
-      } else if (state.subpath && this.current) {
-        const off = this.findSubpathOffset(this.current, state.subpath);
-        if (off !== null) {
-          this.anchor = { frame: this.current, offset: off };
-          this.restoreAnchor();
-        }
-      } else if (typeof state.offset === "number" && this.current && Math.abs(this.frameTop(this.current) - state.offset) > 5) {
-        this.anchor = { frame: this.current, offset: state.offset };
-        this.restoreAnchor();
-      }
+    // FileView makes the starting note the view's file (and records the move in the tab's history).
+    const forSuper: Record<string, unknown> = { ...(rawState && typeof rawState === "object" ? rawState : {}) };
+    if (typeof forSuper.file !== "string") delete forSuper.file;
+    await super.setState(forSuper, result);
+    if (!state.file) return;
+    const target: Target = { subpath: state.subpath ?? null, line: state.line ?? null };
+    if (!this.domReady) {
+      this.pendingState = state;
+    } else if (!this.started || state.file !== this.current?.file.path) {
+      const shown = this.frames.find((f) => f.file.path === state.file && f.state !== "destroyed");
+      if (this.started && shown) await this.goTo(shown, target);
+      else await this.start(state.file, state.offset ?? 0, target);
+    } else if (state.subpath || state.line !== undefined) {
+      if (this.current) await this.goTo(this.current, target);
+    } else if (typeof state.offset === "number" && this.current && Math.abs(this.frameTop(this.current) - state.offset) > 5) {
+      this.anchor = { frame: this.current, offset: state.offset };
+      this.restoreAnchor();
     }
-    return super.setState(rawState, result);
+    // The note on screen may differ from the starting note (a saved position in another note).
+    if (this.current && this.file !== this.current.file) await loadViewFile(this, this.current.file);
   }
   override setEphemeralState(eState: unknown): void {
     super.setEphemeralState(eState);
-    const subpath = eState && typeof eState === "object" ? (eState as { subpath?: unknown }).subpath : undefined;
-    if (typeof subpath === "string" && this.current) {
-      const off = this.findSubpathOffset(this.current, subpath);
-      if (off !== null) {
-        this.anchor = { frame: this.current, offset: off };
-        this.restoreAnchor();
-      }
+    if (!eState || typeof eState !== "object" || !this.current) return;
+    const subpath = (eState as { subpath?: unknown }).subpath;
+    const line = lineFromEphemeral(eState);
+    if (typeof subpath === "string" || line !== null) {
+      void this.goTo(this.current, { subpath: typeof subpath === "string" ? subpath : null, line });
     }
   }
-  findSubpathOffset(f: Frame, subpath: string | null): number | null {
-    if (!subpath || !subpath.startsWith("#")) return null;
-    const raw = subpath.slice(1).trim();
-    if (!raw || raw.startsWith("^")) return null;
+  /** Scrolls to a note in the page, and to a heading, block or line in it. */
+  async goTo(f: Frame, target: Target = {}): Promise<void> {
+    if (f.state !== "rendered") await this.renderFrame(f);
+    if (isDestroyed(f)) return;
+    const off = await this.targetOffset(f, target);
+    this.smoothScrolling = false;
+    this.anchor = { frame: f, offset: off ?? 0 };
+    this.restoreAnchor();
+    this.updateCurrent(true);
+    void this.fill();
+  }
+  /**
+   * The offset to give a frame so that a heading, block or line of it is at the top of the view; null when the
+   * target cannot be found (the note's top is used then).
+   */
+  async targetOffset(f: Frame, target: Target): Promise<number | null> {
+    const sub = target.subpath ?? null;
+    if (sub && sub.startsWith("#")) {
+      const raw = sub.slice(1).trim();
+      if (raw.startsWith("^")) {
+        const block = this.app.metadataCache.getFileCache(f.file)?.blocks?.[raw.slice(1).toLowerCase()];
+        if (block) return this.offsetForLine(f, block.position.start.line);
+      } else if (raw) {
+        const off = this.headingOffset(f, raw);
+        if (off !== null) return off;
+        const norm = (s: string) => normalizeSpace(s).toLowerCase();
+        const want = norm(raw.split("#").pop() ?? raw);
+        const h = this.app.metadataCache.getFileCache(f.file)?.headings?.find((x) => norm(x.heading) === want);
+        if (h) return this.offsetForLine(f, h.position.start.line);
+      }
+    }
+    if (typeof target.line === "number") return this.offsetForLine(f, target.line);
+    return null;
+  }
+  headingOffset(f: Frame, raw: string): number | null {
     const headings = Array.from(f.body.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6"));
-    const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+    const norm = (s: string) => normalizeSpace(s).toLowerCase();
     const target = norm(raw.split("#").pop() ?? raw);
     const h = headings.find((el) => norm(el.dataset.heading ?? el.textContent ?? "") === target);
-    if (!h) return null;
-    return -(h.getBoundingClientRect().top - f.el.getBoundingClientRect().top) + 12;
+    return h ? this.offsetOfElement(f, h) : null;
+  }
+  offsetOfElement(f: Frame, el: Element): number {
+    return -(el.getBoundingClientRect().top - f.el.getBoundingClientRect().top) + TOP_MARGIN;
+  }
+  /**
+   * The offset that puts a line of the note at the top. Rendered notes carry no line numbers, so the line's text is
+   * looked for in the rendered blocks (the n-th block with that text, when it repeats); a line without text uses the
+   * next one, and when nothing matches, the line's share of the note's height is used.
+   */
+  async offsetForLine(f: Frame, line: number): Promise<number | null> {
+    if (f.state !== "rendered") return null;
+    let data: string;
+    try {
+      data = await this.app.vault.cachedRead(f.file);
+    } catch {
+      return null;
+    }
+    if (!isRendered(f)) return null;
+    const { fmLines } = splitFrontmatter(data);
+    if (line <= fmLines) return 0;
+    const lines = data.split("\n");
+    for (let l = line; l < Math.min(lines.length, line + 20); l++) {
+      const probe = probeForLine(data, l);
+      if (!probe) continue;
+      const blocks = Array.from(f.body.querySelectorAll(BLOCK_SELECTOR))
+        .filter((el) => !el.closest(".ps-properties, .internal-embed"))
+        .filter((el) => normalizeSpace(el.textContent ?? "").includes(probe.run));
+      // The innermost blocks only (a list item and the paragraph inside it hold the same text).
+      const inner = blocks.filter((el) => !blocks.some((o) => o !== el && el.contains(o)));
+      if (inner.length) return this.offsetOfElement(f, inner[Math.min(probe.before, inner.length - 1)]);
+    }
+    const box = f.body.getBoundingClientRect();
+    const frameTop = f.el.getBoundingClientRect().top;
+    if (box.height <= 0 || lines.length <= 1) return 0;
+    const frac = Math.min(1, Math.max(0, (line - fmLines) / Math.max(1, lines.length - 1 - fmLines)));
+    return -(box.top - frameTop + frac * box.height) + TOP_MARGIN;
   }
   // ---------- Start and close ----------
   ensureDom(): void {
@@ -255,14 +332,13 @@ export class StriderView extends ItemView {
     c.empty();
     c.addClass("ps-view");
     this.scroller = c;
+    this.buildFindBar(c);
     this.topMarker = c.createDiv({ cls: "ps-marker ps-marker-top" });
     this.framesEl = c.createDiv({ cls: "ps-frames" });
     this.bottomMarker = c.createDiv({ cls: "ps-marker ps-marker-bottom" });
     this.emptyEl = c.createDiv({ cls: "ps-empty" });
-    this.ro = new ResizeObserver((entries) => {
+    this.ro = new ResizeObserver(() => {
       if (!this.smoothScrolling) this.restoreAnchor();
-      // On mobile the view shrinks when the soft keyboard opens; keep the cursor above the keyboard.
-      if (Platform.isMobile && this.editing && entries.some((en) => en.target === c)) this.editing.editor.revealCursor();
       this.scheduleTick();
     });
     this.ro.observe(c);
@@ -289,25 +365,20 @@ export class StriderView extends ItemView {
     this.registerDomEvent(c, "touchmove", () => {
       if (c.scrollTop <= 1 && this.frames.length > 0) this.scheduleTick();
     }, { passive: true });
-    // A tap also fires mousedown (but scrolling does not), so this covers tapping outside on mobile too.
-    this.registerDomEvent(c, "mousedown", (e) => this.onMouseDownAnywhere(e), true);
     this.domReady = true;
   }
   override async onOpen(): Promise<void> {
     this.ensureDom();
+    this.addAction("search", t("findInPage"), () => this.openFind());
     this.addAction("file-text", t("switchToNormal"), () => void this.plugin.toggleCurrent(this));
-    if (Platform.isMobile) {
-      this.doneEl = this.addAction("check", t("doneEditing"), () => void this.exitEdit("done button"));
-      this.syncEditingUi();
-    }
     this.registerEvent(this.app.vault.on("modify", (f) => void this.onModify(f)));
     this.registerEvent(this.app.vault.on("create", (f) => this.onStructureChange(f)));
     this.registerEvent(this.app.vault.on("rename", (f) => this.onStructureChange(f)));
-    this.registerEvent(this.app.vault.on("delete", (f) => this.onDelete(f)));
+    this.registerEvent(this.app.vault.on("delete", (f) => this.onStructureChange(f)));
     if (this.pendingState) {
       const s = this.pendingState;
       this.pendingState = null;
-      if (s.file) await this.start(s.file, s.offset ?? 0, s.subpath ?? null);
+      if (s.file) await this.start(s.file, s.offset ?? 0, { subpath: s.subpath ?? null, line: s.line ?? null });
     }
   }
   override async onClose(): Promise<void> {
@@ -320,44 +391,69 @@ export class StriderView extends ItemView {
       this.smoothTimer = null;
     }
     this.startGen++;
-    // Write the text being edited at once: when the plugin unloads, the editor is disposed of before an awaited
-    // save could read it.
-    this.saveNow();
-    await this.forceExitEdit("view closed");
+    this.find.gen++;
+    this.clearHighlights();
     for (const f of this.frames) this.destroyFrame(f);
     this.frames = [];
+    this.current = null;
     this.ro?.disconnect();
-    this.dropKeyboardPrimer();
     this.plugin.updateStatusBar();
+    await super.onClose();
+  }
+  override onPaneMenu(menu: Menu, source: string): void {
+    super.onPaneMenu(menu, source);
+    menu.addItem((i) => i.setSection("pane").setTitle(t("switchToNormal")).setIcon("file-text").onClick(() => void this.plugin.toggleCurrent(this)));
+    menu.addItem((i) => i.setSection("find").setTitle(t("findInPage")).setIcon("search").onClick(() => this.openFind()));
+    menu.addItem((i) => i.setSection("action").setTitle(t("combineNotes")).setIcon("files").setDisabled(!this.order.length).onClick(() => void this.combineToNote()));
+    // As in the normal view: the note on screen's own menu.
+    const file = this.current?.file;
+    if (file) this.addFileItems(menu, file, source);
+  }
+  /** Rename and delete, then the items Obsidian and other plugins add to a file's menu. */
+  addFileItems(menu: Menu, file: TFile, source: string): void {
+    menu.addItem((i) => i.setSection("action").setTitle(t("menuRename")).setIcon("pencil").onClick(() => {
+      if (!promptForFileRename(this.app, file)) void this.openInTab(file, "tab");
+    }));
+    menu.addItem((i) => i.setSection("danger").setTitle(t("menuDelete")).setIcon("trash-2").setWarning(true).onClick(() => {
+      void this.app.fileManager.promptForDeletion(file);
+    }));
+    this.app.workspace.trigger("file-menu", menu, file, source, this.leaf);
   }
   computeOrder(startFile: OrderBase): TFile[] {
     try {
-      return this.plugin.orderProvider.notes(startFile, this.effectiveCrossFolders);
+      return this.plugin.orderProvider.notes(startFile, this.effectiveCrossFolders, this.noteFilter());
     } catch (e) {
       console.error("[Page Strider] order failed", e);
       this.plugin.log("FAIL", `Order could not be computed (${errorMessage(e)}); showing the starting note only`);
       return startFile instanceof TFile ? [startFile] : [];
     }
   }
-  async start(path: string, offset = 0, subpath: string | null = null): Promise<void> {
+  /** Which notes belong in the page: excluded files are left out (unless the page started from one). */
+  noteFilter(): (f: TFile) => boolean {
+    if (!this.settings.skipExcluded) return () => true;
+    const startPath = this.startPath;
+    return (f) => f.path === startPath || !isUserIgnored(this.app, f.path);
+  }
+  setOrder(order: TFile[]): void {
+    this.order = order;
+    this.orderIndex = new Map(order.map((f, i) => [f, i]));
+  }
+  async start(path: string, offset = 0, target: Target = {}): Promise<void> {
     this.ensureDom();
     // If starts overlap, only the latest one continues.
     const gen = ++this.startGen;
-    await this.forceExitEdit("restart");
-    if (gen !== this.startGen) return;
     for (const f2 of this.frames) this.destroyFrame(f2);
     this.frames = [];
     this.current = null;
     this.anchor = null;
     this.started = false;
     this.smoothScrolling = false;
-    this.reorderDeferred = false;
     this.lastGoodState = null;
     this.emptyEl.setText("");
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile)) {
       this.startPath = path;
-      this.order = [];
+      this.setOrder([]);
       this.scopeFolder = null;
       this.topMarker.addClass("ps-hidden");
       this.bottomMarker.addClass("ps-hidden");
@@ -367,17 +463,17 @@ export class StriderView extends ItemView {
     }
     this.startPath = file.path;
     this.scopeFolder = file.parent ?? this.app.vault.getRoot();
-    this.order = this.computeOrder(file);
-    if (!this.order.includes(file)) this.order = [file];
+    this.setOrder(this.computeOrder(file));
+    if (!this.orderIndex.has(file)) this.setOrder([file]);
     this.plugin.lastOrderMethod = this.plugin.orderProvider.method;
     const f = this.createFrame(file);
     this.frames = [f];
     this.framesEl.appendChild(f.el);
     await this.renderFrame(f);
     if (gen !== this.startGen) return;
-    const subOffset = subpath ? this.findSubpathOffset(f, subpath) : null;
-    const initialOffset = subOffset !== null ? subOffset : offset;
-    this.anchor = { frame: f, offset: initialOffset };
+    const targetOff = target.subpath || typeof target.line === "number" ? await this.targetOffset(f, target) : null;
+    if (gen !== this.startGen) return;
+    this.anchor = { frame: f, offset: targetOff ?? offset };
     this.restoreAnchor();
     this.started = true;
     await this.fill();
@@ -385,39 +481,28 @@ export class StriderView extends ItemView {
     this.restoreAnchor();
     this.updateCurrent(true);
   }
-  /** Always end editing (on restart, out of range or close). Tries to save, then disposes of any remaining editor. */
-  async forceExitEdit(reason: string): Promise<void> {
-    const ed0 = this.editing;
-    if (ed0?.conflict) {
-      ed0.modal?.close();
-      ed0.conflict = false;
-    }
-    await this.exitEdit(reason, true);
-    if (this.exitPromise) await this.exitPromise;
-    const left = this.editing;
-    if (!left) return;
-    if (left.timer) {
-      window.clearTimeout(left.timer);
-      left.timer = null;
-    }
-    left.modal?.close();
-    left.conflict = false;
-    this.editing = null;
-    this.syncEditingUi();
-    this.removeChild(left.editor);
-    left.editor.destroy();
-    left.frame.el.removeClass("ps-is-editing");
-    if (left.frame.state === "editing") left.frame.state = "empty";
-  }
   // ---------- Note frames ----------
   createFrame(file: TFile): Frame {
     const el = createDiv({ cls: "ps-frame" });
     const header = el.createDiv({ cls: "ps-frame-header" });
     const folderEl = header.createDiv({ cls: "ps-frame-folder" });
-    const titleEl = header.createDiv({ cls: "ps-frame-title inline-title" });
+    const titleEl = header.createDiv({
+      cls: "ps-frame-title inline-title",
+      attr: { role: "link", tabindex: "0", draggable: "true" },
+    });
+    const posEl = header.createDiv({ cls: "ps-frame-pos" });
     const body = el.createDiv({ cls: "ps-frame-body markdown-rendered" });
-    const f: Frame = { file, el, header, folderEl, titleEl, body, state: "empty", component: null, token: 0, showAll: false, fmLines: 0 };
-    titleEl.addEventListener("click", (e) => void this.openInTab(f, Keymap.isModEvent(e) || "tab"));
+    const f: Frame = { file, el, header, folderEl, titleEl, posEl, body, state: "empty", component: null, token: 0, showAll: false, fmLines: 0 };
+    titleEl.addEventListener("click", (e) => void this.openInTab(f.file, Keymap.isModEvent(e) || "tab"));
+    // The title works from the keyboard too: Enter or Space opens the note, the context menu key shows its menu.
+    titleEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        void this.openInTab(f.file, Keymap.isModEvent(e) || "tab");
+      }
+    });
+    titleEl.addEventListener("contextmenu", (e) => this.showFileMenu(f.file, e));
+    titleEl.addEventListener("dragstart", (e) => this.onTitleDragStart(e, f.file));
     body.addEventListener("click", (e) => this.onBodyClick(e, f));
     body.addEventListener("mouseover", (e) => this.onBodyHover(e, f));
     this.ro.observe(el);
@@ -437,15 +522,19 @@ export class StriderView extends ItemView {
   updateHeader(f: Frame, prev: Frame | null): void {
     f.header.toggleClass("ps-hidden", !this.settings.showHeader);
     f.titleEl.setText(f.file.basename);
+    f.titleEl.setAttr("aria-label", t("titleAria", f.file.basename));
     const showFolder = this.effectiveCrossFolders && (!prev || prev.file.parent !== f.file.parent);
     f.folderEl.setText(showFolder ? f.file.parent?.path && f.file.parent.path !== "/" ? f.file.parent.path : t("vaultRoot") : "");
     f.folderEl.toggleClass("ps-hidden", !showFolder);
+    // Where this note is in the reading order; shown on every platform (the status bar is not shown on phones).
+    const i = this.orderIndex.get(f.file);
+    f.posEl.setText(i === undefined ? "" : t("position", i + 1, this.order.length));
   }
   updateAllHeaders(): void {
     this.frames.forEach((f, i) => this.updateHeader(f, this.frames[i - 1] ?? null));
   }
   async renderFrame(f: Frame): Promise<void> {
-    if (f.state === "editing" || f.state === "destroyed") return;
+    if (f.state === "destroyed") return;
     const token = ++f.token;
     let text: string;
     try {
@@ -453,20 +542,14 @@ export class StriderView extends ItemView {
     } catch {
       return;
     }
-    if (token !== f.token || this.isGone(f)) return;
+    if (token !== f.token || isDestroyed(f)) return;
     const comp = new Component();
     this.addChild(comp);
     const out = createDiv();
     const { fm, body, fmLines } = splitFrontmatter(text);
     f.fmLines = fmLines;
     try {
-      if (this.settings.showFrontmatter && fm) {
-        const inner = fm.replace(/^---\r?\n/, "").replace(/(?:\r?\n)?---[ \t]*(?:\r?\n)?$/, "");
-        if (inner.trim()) {
-          const fmEl = out.createDiv({ cls: "ps-frontmatter" });
-          await MarkdownRenderer.render(this.app, "```yaml\n" + inner + "\n```", fmEl, f.file.path, comp);
-        }
-      }
+      if (this.settings.showFrontmatter && fm) await this.renderProperties(out, fm, f.file, comp);
       let md = body;
       let rest = 0;
       if (!f.showAll && md.length > this.settings.largeNoteChars) {
@@ -492,7 +575,7 @@ export class StriderView extends ItemView {
       console.error("[Page Strider] render failed", e);
       out.createDiv({ cls: "ps-error", text: t("renderFailed", errorMessage(e)) });
     }
-    if (token !== f.token || this.isGone(f)) {
+    if (token !== f.token || isDestroyed(f)) {
       this.removeChild(comp);
       return;
     }
@@ -502,10 +585,46 @@ export class StriderView extends ItemView {
     if (old) this.removeChild(old);
     f.el.removeClass("ps-placeholder");
     f.state = "rendered";
+    if (this.findOpen && this.find.query) this.schedulePaint();
   }
-  /** True once the frame was taken over by the editor or destroyed (the state can change during an await). */
-  isGone(f: Frame): boolean {
-    return f.state === "editing" || f.state === "destroyed";
+  /**
+   * The note's properties as a table, like the Properties view of a note: links and tags in values work.
+   * Frontmatter that is not valid YAML is shown as it is.
+   */
+  async renderProperties(out: HTMLElement, fm: string, file: TFile, comp: Component): Promise<void> {
+    const inner = fm.replace(/^---\r?\n/, "").replace(/(?:\r?\n)?---[ \t]*(?:\r?\n)?$/, "");
+    if (!inner.trim()) return;
+    let data: unknown;
+    try {
+      data = parseYaml(inner);
+    } catch {
+      data = undefined;
+    }
+    const box = out.createDiv({ cls: "ps-properties" });
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      await MarkdownRenderer.render(this.app, "```yaml\n" + inner + "\n```", box, file.path, comp);
+      return;
+    }
+    const table = box.createEl("table");
+    for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
+      const row = table.createEl("tr");
+      row.createEl("th", { text: key });
+      const cell = row.createEl("td");
+      const items = Array.isArray(value) ? (value as unknown[]) : [value];
+      const isTags = key === "tags" || key === "tag";
+      for (const item of items) {
+        const text = propertyText(item);
+        if (!text) continue;
+        const span = cell.createSpan({ cls: "ps-property-value" });
+        if (isTags) {
+          await MarkdownRenderer.render(this.app, "#" + text.replace(/^#/, ""), span, file.path, comp);
+        } else if (/\[\[[^\]]+\]\]|\[[^\]]*\]\([^)]+\)/.test(text)) {
+          await MarkdownRenderer.render(this.app, text, span, file.path, comp);
+        } else {
+          span.setText(text);
+        }
+      }
+    }
   }
   releaseFrame(f: Frame): void {
     if (f.state !== "rendered") return;
@@ -556,7 +675,7 @@ export class StriderView extends ItemView {
     return best;
   }
   captureAnchor(): void {
-    const f = this.editing && this.isVisible(this.editing.frame) ? this.editing.frame : this.centerFrame();
+    const f = this.centerFrame();
     if (!f) return;
     this.anchor = { frame: f, offset: this.frameTop(f) };
   }
@@ -578,8 +697,8 @@ export class StriderView extends ItemView {
   }
   // ---------- Loading neighbors ----------
   neighbor(file: TFile, dir: number): TFile | null {
-    const i = this.order.indexOf(file);
-    if (i < 0) return null;
+    const i = this.orderIndex.get(file);
+    if (i === undefined) return null;
     return this.order[i + dir] ?? null;
   }
   async fill(): Promise<void> {
@@ -647,12 +766,15 @@ export class StriderView extends ItemView {
     this.topMarker.toggleClass("ps-hidden", !atTop);
     this.bottomMarker.toggleClass("ps-hidden", !atBottom);
   }
-  // ---------- Current note and unrendering ----------
+  // ---------- Current note, unrendering and trimming ----------
   updateCurrent(force = false): void {
     const f = this.centerFrame();
     if (!f) return;
     if (f === this.current && !force) return;
     this.current = f;
+    // The note on screen is the view's file: the outline, backlinks and other panes, "Reveal file", bookmarks and
+    // other plugins follow it.
+    if (this.file !== f.file) void loadViewFile(this, f.file).catch((e: unknown) => console.error("[Page Strider] could not set the view's file", e));
     updateLeafHeader(this.leaf);
     viewTitleEl(this)?.setText(this.getDisplayText());
     this.plugin.updateStatusBar(this);
@@ -668,14 +790,22 @@ export class StriderView extends ItemView {
       const near = Math.abs(i - ci) <= keep;
       if (near && (f.state === "placeholder" || f.state === "empty")) void this.renderFrame(f);
       else if (!near && f.state === "rendered") this.releaseFrame(f);
-      else if (!near && f.state === "editing" && this.settings.autoExitOffscreen) {
-        void this.exitEdit("scrolled off screen").then(() => {
-          const ni = this.current ? this.frames.indexOf(this.current) : -1;
-          const fi = this.frames.indexOf(f);
-          if (ni >= 0 && fi >= 0 && Math.abs(fi - ni) > keep) this.releaseFrame(f);
-        });
-      }
     });
+    this.trimFrames(ci, keep + DOM_BUFFER);
+  }
+  /** Takes notes farther than `limit` from the current one out of the page, keeping the scroll position. */
+  trimFrames(ci: number, limit: number): void {
+    const lo = Math.max(0, ci - limit);
+    const hi = Math.min(this.frames.length - 1, ci + limit);
+    if (lo === 0 && hi === this.frames.length - 1) return;
+    const kept = this.frames.slice(lo, hi + 1);
+    const gone = [...this.frames.slice(0, lo), ...this.frames.slice(hi + 1)];
+    if (!this.anchor || !kept.includes(this.anchor.frame)) this.captureAnchor();
+    for (const f of gone) this.destroyFrame(f);
+    this.frames = kept;
+    if (lo > 0) this.updateHeader(kept[0], null);
+    this.restoreAnchor();
+    this.updateMarkers();
   }
   // ---------- Clicks ----------
   onBodyHover(e: MouseEvent, f: Frame): void {
@@ -725,9 +855,9 @@ export class StriderView extends ItemView {
       void this.toggleTask(f, cb, e);
       return;
     }
-    if (el.closest("button, .internal-embed, img, video, audio, iframe, .ps-more, .copy-code-button, .callout-fold")) return;
-    if (window.getSelection()?.toString()) return;
-    // 1.3.0: a note is edited in Obsidian's own editor, where every plugin and command works as usual.
+    if (el.closest("button, .internal-embed, img, video, audio, iframe, .ps-more, .copy-code-button, .callout-fold, .ps-properties")) return;
+    if (el.win.getSelection()?.toString()) return;
+    // A note is edited in Obsidian's own editor, where every plugin and command works as usual.
     void this.editInNormalView(f, e);
   }
   /**
@@ -735,14 +865,13 @@ export class StriderView extends ItemView {
    * (found from the text clicked, or from where in the note the click was).
    */
   async editInNormalView(f: Frame, e: MouseEvent | null): Promise<void> {
-    if (this.editing) await this.exitEdit("switch to normal view");
     let line: number | undefined;
     try {
       line = await this.lineAt(f, e);
     } catch {
       line = undefined;
     }
-    if (f.state === "destroyed") return;
+    if (isDestroyed(f)) return;
     this.plugin.normalLeaves.set(this.leaf, f.file);
     await this.leaf.openFile(f.file, { active: true, state: { mode: "source" }, eState: line === undefined ? undefined : { line } });
   }
@@ -750,41 +879,15 @@ export class StriderView extends ItemView {
   async lineAt(f: Frame, e: MouseEvent | null): Promise<number | undefined> {
     if (!e) return undefined;
     const data = await this.app.vault.cachedRead(f.file);
+    const target = isElement(e.target) ? e.target : null;
+    const block = target?.closest(BLOCK_SELECTOR);
+    const found = lineOfBlockText(data, block?.textContent ?? "");
+    if (found !== null) return found;
     const lines = data.split("\n");
-    const target = isNode(e.target) && e.target.instanceOf(Element) ? e.target : null;
-    const block = target?.closest("p, li, h1, h2, h3, h4, h5, h6, td, th, pre, blockquote, .callout-title, dt, dd");
-    const text = (block?.textContent ?? "").replace(/\s+/g, " ").trim();
-    // Runs of plain text from the block, longest first, as Markdown marks may sit between them in the file.
-    const runs = text.split(/[*_`~=[\]()#|>!]+/).map((r) => r.trim()).filter((r) => r.length >= 4).sort((a, b) => b.length - a.length);
-    for (const r of runs) {
-      const probe = r.slice(0, 40);
-      const at = data.indexOf(probe);
-      if (at >= 0 && data.indexOf(probe, at + 1) < 0) return data.slice(0, at).split("\n").length - 1;
-    }
     const box = f.body.getBoundingClientRect();
     if (box.height <= 0) return undefined;
     const frac = Math.min(1, Math.max(0, (e.clientY - box.top) / box.height));
     return Math.min(lines.length - 1, Math.round(frac * (lines.length - 1)));
-  }
-  /**
-   * On iOS and Android the soft keyboard opens only when a text field is focused during the tap itself.
-   * The editor is created after an await, so focus a hidden field now; focus then moves to the editor,
-   * and the keyboard stays open.
-   */
-  primeKeyboard(): void {
-    if (!Platform.isMobile) return;
-    this.dropKeyboardPrimer();
-    const el = this.containerEl.doc.body.createEl("textarea", { cls: "ps-keyboard-primer", attr: { "aria-hidden": "true", tabindex: "-1" } });
-    el.focus({ preventScroll: true });
-    this.keyboardPrimer = el;
-  }
-  dropKeyboardPrimer(): void {
-    this.keyboardPrimer?.remove();
-    this.keyboardPrimer = null;
-  }
-  /** Shows the header action that ends editing while a note is being edited (mobile only). */
-  syncEditingUi(): void {
-    this.doneEl?.toggle(!!this.editing);
   }
   /**
    * Line in the file of a rendered task checkbox, or null if it cannot be determined safely.
@@ -795,7 +898,7 @@ export class StriderView extends ItemView {
   taskLineOf(f: Frame, cb: HTMLInputElement): number | null {
     const items = this.app.metadataCache.getFileCache(f.file)?.listItems ?? [];
     const tasks = items.filter((it) => it.task !== undefined);
-    const boxes = Array.from(f.body.querySelectorAll<HTMLInputElement>("input.task-list-item-checkbox")).filter((el) => !el.closest(".internal-embed, .ps-frontmatter"));
+    const boxes = Array.from(f.body.querySelectorAll<HTMLInputElement>("input.task-list-item-checkbox")).filter((el) => !el.closest(".internal-embed, .ps-properties"));
     const i = boxes.indexOf(cb);
     if (i < 0) return null;
     // A large note that is only partly rendered shows its first tasks; otherwise the counts must match.
@@ -809,296 +912,312 @@ export class StriderView extends ItemView {
       await this.editInNormalView(f, e);
       return;
     }
-    const taskRe = /^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[)(.)\]/;
     let changed = false;
     await this.app.vault.process(f.file, (data) => {
-      const eol = data.includes("\r\n") ? "\r\n" : "\n";
-      const lines = data.split(/\r?\n/);
-      const L = lines[line] as string | undefined;
-      if (L != null && taskRe.test(L)) {
-        lines[line] = L.replace(taskRe, (_m: string, head: string, c: string) => head + (c === " " ? "x" : " ") + "]");
-        changed = true;
-        return lines.join(eol);
-      }
-      return data;
+      const next = toggleTaskLine(data, line);
+      if (next === null) return data;
+      changed = true;
+      return next;
     });
-    // If the line cannot be identified, start editing instead of silently doing nothing.
+    // If the line cannot be identified, open the note for editing instead of silently doing nothing.
     if (!changed) await this.editInNormalView(f, e);
   }
-  onMouseDownAnywhere(e: MouseEvent): void {
-    if (!this.editing || this.editing.conflict) return;
-    if (isNode(e.target) && this.editing.frame.el.contains(e.target)) return;
-    if (e.target === this.scroller && e.offsetX >= this.scroller.clientWidth) return;
-    void this.exitEdit("clicked outside");
-  }
-  async openInTab(f: Frame, newLeaf: PaneType | boolean): Promise<void> {
-    if (this.editing?.frame === f) await this.exitEdit("open in normal tab");
+  async openInTab(file: TFile, newLeaf: PaneType | boolean): Promise<void> {
     const leaf = this.app.workspace.getLeaf(newLeaf);
-    this.plugin.normalLeaves.set(leaf, f.file);
-    await leaf.openFile(f.file);
+    this.plugin.normalLeaves.set(leaf, file);
+    await leaf.openFile(file);
   }
-  // ---------- Editing ----------
-  async enterEdit(f: Frame, evt: MouseEvent | null): Promise<void> {
-    if (this.exitPromise) await this.exitPromise;
-    if (this.editing?.frame === f) return;
-    if (this.editing) await this.exitEdit("switched note");
-    if (this.editing) return;
-    if (f.state === "destroyed" || !f.el.isConnected) return;
-    let text: string;
-    try {
-      text = await this.app.vault.read(f.file);
-    } catch {
+  /** The menu of a note title: open it, then the file menu of Obsidian and other plugins. */
+  showFileMenu(file: TFile, evt: MouseEvent): void {
+    evt.preventDefault();
+    const menu = new Menu();
+    menu.addItem((i) => i.setSection("open").setTitle(t("menuOpenInNewTab")).setIcon("file-plus").onClick(() => void this.openInTab(file, "tab")));
+    if (!Platform.isPhone) {
+      menu.addItem((i) => i.setSection("open").setTitle(t("menuOpenToRight")).setIcon("separator-vertical").onClick(() => void this.openInTab(file, "split")));
+    }
+    menu.addItem((i) => i.setSection("open").setTitle(t("menuOpenFromNote")).setIcon("scroll-text").onClick(() => void this.plugin.openView(file)));
+    this.addFileItems(menu, file, "page-strider-title");
+    menu.showAtMouseEvent(evt);
+  }
+  /** Dragging a title drags the note, as from the file explorer (drop it into a note for a link, or onto a tab). */
+  onTitleDragStart(e: DragEvent, file: TFile): void {
+    if (startFileDrag(this.app, e, file)) return;
+    const link = this.app.fileManager.generateMarkdownLink(file, "");
+    e.dataTransfer?.setData("text/plain", link);
+  }
+  // ---------- Find in page ----------
+  buildFindBar(c: HTMLElement): void {
+    this.findEl = c.createDiv({ cls: "ps-find ps-hidden", attr: { role: "search" } });
+    this.findInput = this.findEl.createEl("input", {
+      type: "search",
+      cls: "ps-find-input",
+      attr: { placeholder: t("findPlaceholder"), "aria-label": t("findInPage"), spellcheck: "false" },
+    });
+    this.findCount = this.findEl.createDiv({ cls: "ps-find-count", attr: { "aria-live": "polite" } });
+    const button = (icon: string, label: string, onClick: () => void) => {
+      const b = this.findEl.createDiv({ cls: "clickable-icon ps-find-button", attr: { role: "button", tabindex: "0", "aria-label": label } });
+      setIcon(b, icon);
+      b.addEventListener("click", onClick);
+      b.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onClick();
+        }
+      });
+    };
+    button("arrow-up", t("findPrev"), () => void this.findStep(-1));
+    button("arrow-down", t("findNext"), () => void this.findStep(1));
+    button("x", t("findClose"), () => this.closeFind());
+    const run = debounce(() => void this.runFind(this.findInput.value), 250, true);
+    this.findInput.addEventListener("input", () => run());
+    this.findInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        if (this.findInput.value !== this.find.query) void this.runFind(this.findInput.value);
+        else void this.findStep(e.shiftKey ? -1 : 1);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        this.closeFind();
+      }
+    });
+  }
+  openFind(): void {
+    this.ensureDom();
+    this.findOpen = true;
+    this.findEl.removeClass("ps-hidden");
+    this.findInput.focus();
+    this.findInput.select();
+    if (this.findInput.value && this.findInput.value === this.find.query) this.schedulePaint();
+  }
+  closeFind(): void {
+    this.findOpen = false;
+    this.find.gen++;
+    this.findEl.addClass("ps-hidden");
+    this.clearHighlights();
+    this.find.query = "";
+    this.find.notes = [];
+    this.findCount.setText("");
+    this.scroller.focus({ preventScroll: true });
+  }
+  /** Looks for the query in every note in range, then shows the first match from the note on screen onward. */
+  async runFind(query: string): Promise<void> {
+    const gen = ++this.find.gen;
+    this.find.query = query;
+    this.find.notes = [];
+    if (!query) {
+      this.clearHighlights();
+      this.findCount.setText("");
       return;
     }
-    if (this.isGone(f) || !f.el.isConnected) return;
-    if (this.editing) return;
-    this.anchor = { frame: f, offset: this.frameTop(f) };
-    f.token++;
-    if (f.component) {
-      this.removeChild(f.component);
-      f.component = null;
-    }
-    f.body.empty();
-    f.el.removeClass("ps-placeholder");
-    f.state = "editing";
-    f.el.addClass("ps-is-editing");
-    const holder = f.body.createDiv({ cls: "ps-editor-holder" });
-    let session: EditSession | null = null;
-    const opts: EditorOptions = {
-      file: f.file,
-      leaf: this.leaf,
-      value: text,
-      onChange: () => this.scheduleSave(),
-      onEscape: () => void this.exitEdit("Esc"),
-      // 1.2.0: text not saved yet when the editor is disposed of (the tab closed, the plugin disabled or updated,
-      // Obsidian quitting) is written now. A conflict waiting for a choice is left as it is.
-      onDispose: (last: string) => {
-        const s = session;
-        if (!s || s.conflict || last === s.lastSaved) return;
-        if (s.timer) {
-          window.clearTimeout(s.timer);
-          s.timer = null;
-        }
-        if (!(this.app.vault.getAbstractFileByPath(s.frame.file.path) instanceof TFile)) return;
-        s.lastSaved = last;
-        void this.app.vault.modify(s.frame.file, last).catch((e: unknown) => {
-          console.error("[Page Strider] save on close failed", e);
-        });
-      }
-    };
-    let ed: NoteEditor | null = null;
-    if (this.plugin.editorMode !== "fallback") {
+    this.findCount.setText(t("findSearching"));
+    const notes: TFile[] = [];
+    for (const file of this.order) {
+      let text: string;
       try {
-        const C = getEmbeddedEditorClass(this.app);
-        ed = new C(this.app, holder, opts);
-        this.addChild(ed);
-        this.plugin.editorMode = "embedded";
-      } catch (e) {
-        console.error("[Page Strider] embedded editor failed", e);
-        this.plugin.editorMode = "fallback";
-        this.plugin.log("FAIL", `Embedded editor unavailable; using the plain-text editor (${errorMessage(e)})`);
-        new Notice(t("noticeFallbackEditor"));
-        holder.empty();
-        ed = null;
+        text = await this.app.vault.cachedRead(file);
+      } catch {
+        continue;
       }
+      if (gen !== this.find.gen) return;
+      const searched = this.settings.showFrontmatter ? text : splitFrontmatter(text).body;
+      if (findAll(searched, query).length) notes.push(file);
     }
-    if (!ed) {
-      ed = new FallbackEditor(this.app, holder, opts);
-      this.addChild(ed);
+    if (gen !== this.find.gen) return;
+    this.find.notes = notes;
+    if (!notes.length) {
+      this.clearHighlights();
+      this.findCount.setText(t("findNone"));
+      return;
     }
-    const editor = ed;
-    this.editing = { frame: f, editor: ed, timer: null, lastSaved: text, conflict: false, saving: false, saveFailed: false, modal: null };
-    session = this.editing;
-    this.syncEditingUi();
-    this.restoreAnchor();
-    const fallbackPos = splitFrontmatter(text).fm.length;
-    window.requestAnimationFrame(() => {
-      if (this.editing?.editor !== editor) {
-        this.dropKeyboardPrimer();
-        return;
-      }
-      this.restoreAnchor();
-      editor.placeCursor(evt?.clientX ?? -1, evt?.clientY ?? -1, fallbackPos);
-      editor.focus();
-      this.dropKeyboardPrimer();
-    });
+    const here = this.current ? this.orderIndex.get(this.current.file) ?? 0 : 0;
+    const from = notes.findIndex((f) => (this.orderIndex.get(f) ?? 0) >= here);
+    await this.showMatch(from < 0 ? 0 : from, 0, 1, gen);
   }
-  scheduleSave(): void {
-    const ed = this.editing;
-    if (!ed) return;
-    if (ed.timer) window.clearTimeout(ed.timer);
-    ed.timer = window.setTimeout(() => void this.save(), SAVE_DELAY_MS);
-  }
-  save(): Promise<void> {
-    const ed = this.editing;
-    if (!ed) return this.savePromise;
-    if (ed.timer) {
-      window.clearTimeout(ed.timer);
-      ed.timer = null;
+  /** Moves to the next (1) or previous (-1) match, into the next note with one when this note has no more. */
+  async findStep(dir: 1 | -1): Promise<void> {
+    const { notes, noteIdx, matchIdx } = this.find;
+    if (!notes.length) {
+      if (this.findInput.value) await this.runFind(this.findInput.value);
+      return;
     }
-    this.savePromise = this.savePromise.then(() => this.doSave(ed)).catch(() => {
-    });
-    return this.savePromise;
-  }
-  async doSave(ed: EditSession): Promise<void> {
-    if (ed.conflict) return;
-    // A disposed editor no longer holds the note's text (it may be empty): saving it would erase the note.
-    if (ed.editor.isDestroyed()) return;
-    ed.saveFailed = false;
-    const text = ed.editor.currentText();
-    if (text === ed.lastSaved) return;
-    if (!(this.app.vault.getAbstractFileByPath(ed.frame.file.path) instanceof TFile)) return;
-    const prev = ed.lastSaved;
-    ed.lastSaved = text;
-    ed.saving = true;
-    try {
-      await this.app.vault.modify(ed.frame.file, text);
-    } catch (e) {
-      ed.lastSaved = prev;
-      ed.saveFailed = true;
-      console.error("[Page Strider] save failed", e);
-      this.plugin.log("FAIL", `Save failed (${ed.frame.file.basename}: ${errorMessage(e)})`);
-      new Notice(t("noticeSaveFailed", ed.frame.file.basename));
-    } finally {
-      ed.saving = false;
-    }
+    const f = this.frames.find((x) => x.file === notes[noteIdx]);
+    const n = f && f.state === "rendered" ? this.rangesIn(f).length : 0;
+    const next = matchIdx + dir;
+    if (f && next >= 0 && next < n) await this.showMatch(noteIdx, next, dir, this.find.gen);
+    else await this.showMatch((noteIdx + dir + notes.length) % notes.length, dir > 0 ? 0 : -1, dir, this.find.gen);
   }
   /**
-   * Writes the text being edited at once, while the editor still holds it: when the view closes, and when the plugin
-   * unloads (disabled, updated, or Obsidian quitting), which disposes of the editors.
+   * Shows match `matchIdx` (-1: the last) of note `noteIdx` of the results, loading the note into the page first.
+   * A note whose match is not in its rendered text (for example only in a link target) is passed over.
    */
-  saveNow(): void {
-    const ed = this.editing;
-    if (!ed || ed.conflict || ed.editor.isDestroyed()) return;
-    if (ed.timer) {
-      window.clearTimeout(ed.timer);
-      ed.timer = null;
+  async showMatch(noteIdx: number, matchIdx: number, dir: 1 | -1, gen: number): Promise<void> {
+    const notes = this.find.notes;
+    for (let tries = 0; tries < notes.length; tries++) {
+      const f = await this.ensureFrame(notes[noteIdx]);
+      if (gen !== this.find.gen) return;
+      let ranges = f ? this.rangesIn(f) : [];
+      if (f && !ranges.length && !f.showAll && f.body.querySelector(".ps-more")) {
+        f.showAll = true;
+        await this.renderFrame(f);
+        if (gen !== this.find.gen) return;
+        ranges = this.rangesIn(f);
+      }
+      if (f && ranges.length) {
+        const mi = matchIdx < 0 ? ranges.length - 1 : Math.min(matchIdx, ranges.length - 1);
+        this.find.noteIdx = noteIdx;
+        this.find.matchIdx = mi;
+        this.scrollToRange(ranges[mi]);
+        this.paintHighlights();
+        this.findCount.setText(t("findCount", mi + 1, ranges.length, noteIdx + 1, notes.length));
+        return;
+      }
+      noteIdx = (noteIdx + dir + notes.length) % notes.length;
+      matchIdx = dir > 0 ? 0 : -1;
     }
-    const text = ed.editor.currentText();
-    if (text === ed.lastSaved) return;
-    if (!(this.app.vault.getAbstractFileByPath(ed.frame.file.path) instanceof TFile)) return;
-    ed.lastSaved = text;
-    void this.app.vault.modify(ed.frame.file, text).catch((e: unknown) => {
-      console.error("[Page Strider] save on unload failed", e);
+    this.clearHighlights();
+    this.findCount.setText(t("findNone"));
+  }
+  /** The frame of a note, loading it next to the page or rebuilding the page around it, and rendered. */
+  async ensureFrame(file: TFile): Promise<Frame | null> {
+    let f = this.frames.find((x) => x.file === file && x.state !== "destroyed");
+    if (!f) {
+      const first = this.frames[0] as Frame | undefined;
+      const last = this.frames[this.frames.length - 1] as Frame | undefined;
+      if (last && this.neighbor(last.file, 1) === file) f = await this.insertFrame(file, "after");
+      else if (first && this.neighbor(first.file, -1) === file) f = await this.insertFrame(file, "before");
+      else {
+        await this.start(file.path, 0);
+        f = this.frames.find((x) => x.file === file);
+      }
+    }
+    if (f && f.state !== "rendered") await this.renderFrame(f);
+    return f && isRendered(f) ? f : null;
+  }
+  /** Ranges of the query's matches in a rendered frame's text. */
+  rangesIn(f: Frame): Range[] {
+    const q = this.find.query;
+    if (!q || f.state !== "rendered") return [];
+    const doc = f.body.doc;
+    const walker = doc.createTreeWalker(f.body, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    const starts: number[] = [];
+    let text = "";
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const tn = n as Text;
+      if (tn.parentElement?.closest(".ps-more, .copy-code-button")) continue;
+      nodes.push(tn);
+      starts.push(text.length);
+      text += tn.data;
+    }
+    const at = (pos: number): [Text, number] | null => {
+      let lo = 0;
+      let hi = nodes.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (starts[mid] <= pos) lo = mid;
+        else hi = mid - 1;
+      }
+      const node = nodes[lo] as Text | undefined;
+      return node ? [node, Math.min(pos - starts[lo], node.length)] : null;
+    };
+    const out: Range[] = [];
+    for (const s of findAll(text, q)) {
+      const a = at(s);
+      const b = at(s + q.length - 1);
+      if (!a || !b) continue;
+      const r = doc.createRange();
+      r.setStart(a[0], a[1]);
+      r.setEnd(b[0], b[1] + 1);
+      out.push(r);
+    }
+    return out;
+  }
+  scrollToRange(r: Range): void {
+    const rect = r.getBoundingClientRect();
+    const s = this.scroller.getBoundingClientRect();
+    if (rect.top >= s.top + 40 && rect.bottom <= s.bottom - 40) return;
+    this.scrollByPx(rect.top - (s.top + s.height / 3));
+  }
+  schedulePaint(): void {
+    if (this.paintPending) return;
+    this.paintPending = true;
+    window.requestAnimationFrame(() => {
+      this.paintPending = false;
+      if (this.findOpen) this.paintHighlights();
     });
   }
-  exitEdit(reason: string, force = false): Promise<void> {
-    if (this.exitPromise) return this.exitPromise;
-    if (!this.editing) return Promise.resolve();
-    this.exitPromise = this.doExit(reason, force).finally(() => {
-      this.exitPromise = null;
-    });
-    return this.exitPromise;
-  }
-  async doExit(reason: string, force = false): Promise<void> {
-    const ed = this.editing;
-    if (!ed) return;
-    await this.save();
-    if (this.editing !== ed) return;
-    if (ed.conflict) {
+  /**
+   * Highlights every match in the rendered notes, and the current one more strongly, with the CSS Custom Highlight
+   * API. Where it is not available, the current match is selected instead.
+   */
+  paintHighlights(): void {
+    const win = this.containerEl.win;
+    const current = this.currentRange();
+    const HighlightCtor = (win as unknown as { Highlight?: typeof Highlight }).Highlight;
+    const registry = highlightRegistry(win);
+    if (typeof HighlightCtor === "function" && registry) {
+      const all: Range[] = [];
+      for (const f of this.frames) if (f.state === "rendered") all.push(...this.rangesIn(f));
+      registry.set("ps-find", new HighlightCtor(...all));
+      if (current) registry.set("ps-find-current", new HighlightCtor(current));
+      else registry.delete("ps-find-current");
       return;
     }
-    // If saving failed, keep the editor open so the text is not lost.
-    if (ed.saveFailed && !force) return;
-    const f = ed.frame;
-    if (this.isVisible(f)) this.anchor = { frame: f, offset: this.frameTop(f) };
-    this.editing = null;
-    this.syncEditingUi();
-    this.removeChild(ed.editor);
-    ed.editor.destroy();
-    f.el.removeClass("ps-is-editing");
-    if (f.state === "editing") f.state = "empty";
-    this.plugin.lastExitReason = reason;
-    if (f.el.isConnected && this.frames.includes(f)) await this.renderFrame(f);
-    this.restoreAnchor();
-    if (this.reorderDeferred) {
-      this.reorderDeferred = false;
-      this.scheduleReorder();
+    if (current) {
+      const sel = win.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(current);
+    }
+  }
+  currentRange(): Range | null {
+    const { notes, noteIdx, matchIdx } = this.find;
+    const f = this.frames.find((x) => x.file === notes[noteIdx]);
+    if (!f) return null;
+    return this.rangesIn(f)[matchIdx] ?? null;
+  }
+  clearHighlights(): void {
+    const registry = highlightRegistry(this.containerEl.win);
+    registry?.delete("ps-find");
+    registry?.delete("ps-find-current");
+  }
+  // ---------- Combine into one note ----------
+  /**
+   * Writes the notes in range into one new note (each note's title as a heading, without frontmatter) and opens it
+   * in a normal tab, where it can be printed or exported to PDF. `folder` overrides where it is created.
+   */
+  async combineToNote(folder?: TFolder): Promise<TFile | null> {
+    const files = this.order.slice();
+    if (!files.length) return null;
+    const notes: { title: string; text: string }[] = [];
+    for (const f of files) {
+      try {
+        notes.push({ title: f.basename, text: await this.app.vault.cachedRead(f) });
+      } catch {
+        // A note that cannot be read is left out.
+      }
+    }
+    const scope = this.effectiveCrossFolders || !this.scopeFolder || this.scopeFolder.isRoot() ? this.app.vault.getName() : this.scopeFolder.name;
+    const parent = folder ?? this.app.fileManager.getNewFileParent(this.current?.file.path ?? "");
+    const dir = parent.isRoot() ? "" : `${parent.path}/`;
+    const base = t("combinedName", scope).replace(/[\\/:*?"<>|#^[\]]/g, " ").trim();
+    let path = normalizePath(`${dir}${base}.md`);
+    for (let n = 2; this.app.vault.getAbstractFileByPath(path); n++) path = normalizePath(`${dir}${base} ${n}.md`);
+    try {
+      const file = await this.app.vault.create(path, combineNotes(notes));
+      new Notice(t("noticeCombined", notes.length, file.basename));
+      await this.openInTab(file, "tab");
+      return file;
+    } catch (e) {
+      new Notice(t("noticeCombineFailed", errorMessage(e)));
+      return null;
     }
   }
   // ---------- External changes ----------
   async onModify(file: TAbstractFile): Promise<void> {
+    if (/byModified/.test(this.plugin.orderProvider.sortOrder ?? "")) this.scheduleReorder();
     const f = this.frames.find((x) => x.file === file);
-    if (/byModified/.test(this.plugin.orderProvider.sortOrder ?? "")) {
-      // With modified-time sorting every save changes the order; defer rebuilding until editing ends.
-      if (this.editing) this.reorderDeferred = true;
-      else this.scheduleReorder();
-    }
     if (!f || !(file instanceof TFile)) return;
-    const ed = this.editing;
-    if (ed && ed.frame === f) {
-      if (ed.saving || ed.conflict) return;
-      let disk: string;
-      try {
-        disk = await this.app.vault.read(file);
-      } catch {
-        return;
-      }
-      if (this.editing !== ed || ed.saving || ed.conflict) return;
-      const mine = ed.editor.currentText();
-      if (disk === ed.lastSaved || disk === mine) {
-        ed.lastSaved = disk;
-        return;
-      }
-      if (mine === ed.lastSaved) {
-        // Nothing typed since the last save (a save may still be scheduled, but it would write the same text),
-        // so there is nothing to lose: take the new text without asking.
-        // Only the part that changed is replaced, so the cursor stays where it was (a plugin writing to the
-        // note, such as a game record after every move, would otherwise ask each time).
-        ed.lastSaved = disk;
-        ed.editor.setText(disk);
-        return;
-      }
-      ed.conflict = true;
-      this.plugin.log("INFO", `Note changed externally while editing (${file.basename})`);
-      const modal = new ConflictModal(this.app, file, (choice) => void (async () => {
-        ed.modal = null;
-        if (choice === "theirs") {
-          if (this.editing === ed) {
-            // The note may have changed again before the choice was made, so read it again.
-            let latest = disk;
-            try {
-              latest = await this.app.vault.read(file);
-            } catch {
-              // Keep the content read when the conflict was detected.
-            }
-            if (this.editing === ed) {
-              ed.editor.setText(latest);
-              ed.lastSaved = latest;
-            }
-          }
-          ed.conflict = false;
-        } else {
-          ed.conflict = false;
-          ed.lastSaved = null;
-          if (this.editing === ed) await this.save();
-          else if (this.app.vault.getAbstractFileByPath(file.path) instanceof TFile) {
-            await this.app.vault.modify(file, mine);
-          }
-        }
-      })());
-      ed.modal = modal;
-      modal.open();
-      return;
-    }
     if (f.state === "rendered") await this.renderFrame(f);
-  }
-  onDelete(file: TAbstractFile): void {
-    const ed = this.editing;
-    if (ed && ed.frame.file === file) {
-      if (ed.timer) window.clearTimeout(ed.timer);
-      ed.modal?.close();
-      ed.conflict = false;
-      this.editing = null;
-      this.syncEditingUi();
-      this.removeChild(ed.editor);
-      ed.editor.destroy();
-      ed.frame.el.removeClass("ps-is-editing");
-      ed.frame.body.empty();
-      if (ed.frame.state === "editing") ed.frame.state = "empty";
-      new Notice(t("noticeDeletedWhileEditing", ed.frame.file.basename));
-    }
-    this.onStructureChange(file);
   }
   onStructureChange(file: TAbstractFile): void {
     if (!this.app.workspace.layoutReady) return;
@@ -1158,18 +1277,18 @@ export class StriderView extends ItemView {
       this.updateMarkers();
       return null;
     }
-    this.order = newOrder;
+    this.setOrder(newOrder);
     this.captureAnchor();
     let anchorFrame: Frame | null = this.anchor?.frame ?? this.current;
     let bi = anchorFrame ? this.frames.indexOf(anchorFrame) : -1;
-    if (!anchorFrame || bi < 0 || !newOrder.includes(anchorFrame.file)) {
+    if (!anchorFrame || bi < 0 || !this.orderIndex.has(anchorFrame.file)) {
       anchorFrame = null;
       const old = this.frames;
       const c = Math.max(0, bi);
       for (let d = 0; d < old.length && !anchorFrame; d++) {
         for (const j of [c - d, c + d]) {
           const o = old[j] as Frame | undefined;
-          if (o && newOrder.includes(o.file)) {
+          if (o && this.orderIndex.has(o.file)) {
             anchorFrame = o;
             break;
           }
@@ -1177,12 +1296,11 @@ export class StriderView extends ItemView {
       }
       if (!anchorFrame) {
         if (newOrder.length) return { restart: newOrder[0].path };
-        await this.forceExitEdit("no notes left");
-        if (gen !== this.startGen) return null;
         for (const f of this.frames) this.destroyFrame(f);
         this.frames = [];
         this.current = null;
         this.anchor = null;
+        await loadViewFile(this, null);
         this.topMarker.addClass("ps-hidden");
         this.bottomMarker.addClass("ps-hidden");
         this.emptyEl.setText(t("noNotes"));
@@ -1192,19 +1310,13 @@ export class StriderView extends ItemView {
       this.anchor = { frame: anchorFrame, offset: this.frameTop(anchorFrame) };
       bi = this.frames.indexOf(anchorFrame);
     }
-    const ai = newOrder.indexOf(anchorFrame.file);
+    const ai = this.orderIndex.get(anchorFrame.file) ?? 0;
     const before = bi;
     const after = this.frames.length - 1 - bi;
     const lo = Math.max(0, ai - before);
     const hi = Math.min(newOrder.length - 1, ai + after);
     const slice = newOrder.slice(lo, hi + 1);
     const byFile = new Map(this.frames.map((f) => [f.file, f]));
-    const keepFiles = new Set(slice);
-    // End editing of a frame that falls out of range before frames are rebuilt.
-    if (this.editing && !keepFiles.has(this.editing.frame.file)) {
-      await this.forceExitEdit("out of range after reorder");
-      if (gen !== this.startGen) return null;
-    }
     const fresh: Frame[] = [];
     const next = slice.map((file) => {
       const ex = byFile.get(file);
@@ -1217,13 +1329,12 @@ export class StriderView extends ItemView {
     for (const f of this.frames) {
       if (!keepSet.has(f)) this.destroyFrame(f);
     }
-    // Keep the edited (or anchor) frame in place in the DOM; moving it would drop the editor's focus.
+    // Keep the anchor frame in place in the DOM and move the others around it.
     const cur = Array.from(this.framesEl.children);
     const inPlace = cur.length === next.length && next.every((f, i) => cur[i] === f.el);
     if (!inPlace) {
-      const pivot = this.editing && keepSet.has(this.editing.frame) ? this.editing.frame : anchorFrame;
-      const pi = pivot ? next.indexOf(pivot) : -1;
-      if (pivot) for (let i = 0; i < pi; i++) this.framesEl.insertBefore(next[i].el, pivot.el);
+      const pi = next.indexOf(anchorFrame);
+      for (let i = 0; i < pi; i++) this.framesEl.insertBefore(next[i].el, anchorFrame.el);
       for (let i = pi + 1; i < next.length; i++) this.framesEl.appendChild(next[i].el);
     }
     this.frames = next;
@@ -1264,15 +1375,15 @@ export class StriderView extends ItemView {
   async moveBy(dir: number): Promise<void> {
     if (!this.current) return;
     const i = this.frames.indexOf(this.current);
-    let t = this.frames[i + dir] as Frame | undefined;
-    if (!t) {
+    let target = this.frames[i + dir] as Frame | undefined;
+    if (!target) {
       const nextFile = this.neighbor(this.current.file, dir);
       if (nextFile) {
-        t = await this.insertFrame(nextFile, dir > 0 ? "after" : "before");
+        target = await this.insertFrame(nextFile, dir > 0 ? "after" : "before");
         this.updateMarkers();
       }
     }
-    if (t) this.scrollToFrame(t);
+    if (target) this.scrollToFrame(target);
   }
   async refresh(): Promise<void> {
     if (!this.effectiveCrossFolders && this.current) this.scopeFolder = this.current.file.parent ?? this.app.vault.getRoot();
@@ -1282,4 +1393,3 @@ export class StriderView extends ItemView {
     this.manageRendering();
   }
 }
-

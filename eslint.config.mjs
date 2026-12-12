@@ -13,4 +13,11 @@ export default defineConfig([
       },
     },
   },
+  {
+    // node:test's describe() and it() return promises that the test runner itself awaits.
+    files: ["test/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-floating-promises": "off",
+    },
+  },
 ]);

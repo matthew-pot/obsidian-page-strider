@@ -2,16 +2,17 @@
  * Self-test: creates a temporary folder of notes, exercises scrolling, editing and reordering
  * inside it only, copies a report to the clipboard, then moves the folder to the trash.
  */
-import { TAbstractFile, TFile, TFolder, WorkspaceLeaf } from "obsidian";
+import { MarkdownView, Menu, TAbstractFile, TFile, TFolder, WorkspaceLeaf } from "obsidian";
 import type PageStrider from "./main";
 import { errorMessage } from "./internals";
 import { StriderView, readState } from "./view";
 
 const N = 30;
+/** Each paragraph starts with its own text, so that a click on it can be traced back to its line. */
 function paragraphs(i: number): string {
   const n = 2 + i % 5;
-  const p = `This is a paragraph of Note ${i}. It is long enough to exercise scrolling and lazy rendering.`.repeat(4);
-  return Array.from({ length: n }, (_, k) => `${p} (${k + 1})`).join("\n\n");
+  const p = `This is a paragraph of Note ${i}. It is long enough to exercise scrolling and lazy rendering. `.repeat(4);
+  return Array.from({ length: n }, (_, k) => `Paragraph ${k + 1} of Note ${i}. ${p}`).join("\n\n");
 }
 /** Throws when a test note or frame that the test itself created is missing, which aborts the test with a message. */
 function must<T>(value: T | null | undefined, what: string): T {
@@ -59,6 +60,7 @@ export async function runSelfTest(plugin: PageStrider): Promise<void> {
 ${paragraphs(i)}
 `;
       if (i === 5) body += "\n- [ ] Checkbox test\n\nLink to [[Note 6]]\n";
+      if (i === 12) body += "\nBlock target sentence for the reference test. ^blk12\n";
       files.push(await app.vault.create(`${folder}/Note ${i}.md`, body));
     }
     const byName = (name: string): TFile => {
@@ -87,7 +89,7 @@ ${paragraphs(i)}
       fail("Continuous view did not open");
       return;
     }
-    const v: StriderView = opened;
+    let v: StriderView = opened;
     await wait(400);
     const sf = v.frames.find((f) => f.file === startFile);
     const top0 = sf ? v.frameTop(sf) : NaN;
@@ -95,6 +97,10 @@ ${paragraphs(i)}
     const hasPrev = v.frames.some((f) => f.file.basename === "Note 19");
     const hasNext = v.frames.some((f) => f.file.basename === "Note 21");
     hasPrev && hasNext ? pass("Start: neighboring notes were loaded") : fail(`Start: neighboring notes missing (prev=${hasPrev}, next=${hasNext})`);
+    await waitFor(() => app.workspace.getActiveFile() === v.current?.file, 2e3);
+    app.workspace.getActiveFile() === v.current?.file ? pass("Active file: Obsidian sees the note on screen as the active file") : fail(`Active file: ${app.workspace.getActiveFile()?.basename ?? "none"} instead of ${v.current?.file.basename ?? "none"}`);
+    const pos = sf?.posEl.getText() ?? "";
+    pos === `20 / ${N}` ? pass(`Position: the note shows its place in the order (${pos})`) : fail(`Position: unexpected label "${pos}"`);
     const contiguous = () => {
       const idx = v.frames.map((f) => v.order.indexOf(f.file));
       return idx.every((v, k) => v >= 0 && (k === 0 || v === idx[k - 1] + 1));
@@ -121,6 +127,8 @@ ${paragraphs(i)}
     const holders = v.frames.filter((f) => f.state === "placeholder").length;
     const limit = v.settings.keepRendered * 2 + 1;
     rendered <= limit && holders > 0 ? pass(`Release: ${rendered} rendered (limit ${limit}), ${holders} placeholders`) : fail(`Release: ${rendered} rendered (limit ${limit}), ${holders} placeholders`);
+    const domLimit = (v.settings.keepRendered + 10) * 2 + 1;
+    v.frames.length <= domLimit && v.frames[0].file.basename !== "Note 1" ? pass(`Trim: ${v.frames.length} notes kept in the page (limit ${domLimit}); farther ones were taken out`) : fail(`Trim: ${v.frames.length} notes in the page (limit ${domLimit}, first=${v.frames[0].file.basename})`);
     let maxUp = 0;
     for (let k = 0; k < 120 && !(v.frames[0].file.basename === "Note 1" && v.scroller.scrollTop <= 1); k++) {
       maxUp = Math.max(maxUp, await step(-v.scroller.clientHeight * 0.8));
@@ -128,39 +136,62 @@ ${paragraphs(i)}
     v.frames[0].file.basename === "Note 1" ? pass("Up: loaded back to the first note (Note 1)") : fail(`Up: did not reach the start (first=${v.frames[0].file.basename})`);
     maxUp < 3 ? pass(`Up: no jumps (max ${maxUp.toFixed(1)}px)`) : fail(`Up: the view jumped (max ${maxUp.toFixed(1)}px)`);
     contiguous() ? pass("Sequence: shown notes follow the order without gaps") : fail("Sequence: shown notes are out of order");
-    const f15 = must(v.frames.find((f) => f.file.basename === "Note 15"), "Note 15 frame");
-    v.scrollToFrame(f15, false);
+    // Notes far from the screen were taken out of the page; ensureFrame loads one back.
+    const f15r = must(await v.ensureFrame(byName("Note 15")), "Note 15 frame");
+    v.scrollToFrame(f15r, false);
     await wait(500);
-    const t15a = v.frameTop(f15);
+    const t15a = v.frameTop(f15r);
     await wait(500);
-    const t15b = v.frameTop(f15);
-    f15.state === "rendered" ? pass("Re-render: a note scrolled back into range was rendered again") : fail(`Re-render: Note 15 state=${f15.state}`);
+    const t15b = v.frameTop(f15r);
+    f15r.state === "rendered" ? pass("Re-render: a note scrolled back into range was rendered again") : fail(`Re-render: Note 15 state=${f15r.state}`);
     Math.abs(t15b - t15a) < 3 ? pass("Re-render: no jump after re-rendering") : fail(`Re-render: the view jumped (${(t15b - t15a).toFixed(1)}px)`);
-    await v.enterEdit(f15, null);
-    await waitFor(() => !!v.editing, 2e3);
-    const ed = v.editing?.editor;
-    if (!ed) {
-      fail("Edit: could not start editing Note 15");
+    // Find in page: one note has the text, sixteen times (four paragraphs, four sentences each).
+    v.openFind();
+    await v.runFind("paragraph of Note 17.");
+    const f17 = v.frames.find((f) => f.file.basename === "Note 17");
+    const n17 = f17 ? v.rangesIn(f17).length : 0;
+    v.find.notes.length === 1 && n17 === 16 && v.find.matchIdx === 0 ? pass(`Find: found the text in 1 note, ${n17} times, and showed the first`) : fail(`Find: notes=${v.find.notes.length}, matches=${n17}, index=${v.find.matchIdx}`);
+    const r0 = v.currentRange();
+    const vis = (r: Range | null) => {
+      if (!r) return false;
+      const a = r.getBoundingClientRect();
+      const sc = v.scroller.getBoundingClientRect();
+      return a.top >= sc.top && a.bottom <= sc.bottom;
+    };
+    vis(r0) ? pass("Find: the match was scrolled into view") : fail("Find: the match is not on screen");
+    await v.findStep(1);
+    v.find.matchIdx === 1 ? pass("Find: Next moves to the second match") : fail(`Find: Next went to index ${v.find.matchIdx}`);
+    await v.findStep(-1);
+    await v.findStep(-1);
+    v.find.matchIdx === 15 ? pass("Find: Previous from the first match wraps to the last") : fail(`Find: Previous went to index ${v.find.matchIdx}`);
+    await v.runFind("no such text 4f1c9");
+    v.find.notes.length === 0 ? pass("Find: no results for text that is not there") : fail("Find: found text that is not there");
+    v.closeFind();
+    // A block reference opens at the block.
+    await waitFor(() => !!app.metadataCache.getFileCache(byName("Note 12"))?.blocks?.blk12, 3e3);
+    const f12 = await v.ensureFrame(byName("Note 12"));
+    if (!f12) {
+      fail("Block: Note 12 could not be shown");
     } else {
-      pass(`Edit: editing started (${ed.kind === "embedded" ? "embedded editor" : "plain-text editor"})`);
-      await wait(200);
-      const topBefore = v.frameTop(f15);
-      const extra = "\n" + Array.from({ length: 30 }, (_, k) => `Added line ${k + 1}`).join("\n");
-      if (ed.kind === "embedded") {
-        const cm = ed.editor.cm;
-        cm.dispatch({ changes: { from: cm.state.doc.length, insert: extra }, selection: { anchor: cm.state.doc.length + extra.length } });
-      } else {
-        ed.setText(ed.currentText() + extra);
-      }
+      await v.goTo(f12, { subpath: "#^blk12" });
       await wait(300);
-      const topAfter = v.frameTop(f15);
-      Math.abs(topAfter - topBefore) < 3 ? pass("Edit: the edited note stays in place as it grows") : fail(`Edit: the edited note moved as it grew (${(topAfter - topBefore).toFixed(1)}px)`);
-      await v.exitEdit("self-test");
-      const disk = await app.vault.read(f15.file);
-      disk.includes("Added line 30") ? pass("Edit: saved on exit") : fail("Edit: not saved");
-      f15.state === "rendered" && f15.body.textContent.includes("Added line 30") ? pass("Edit: returned to reading view with the latest content") : fail(`Edit: did not return to reading view (state=${f15.state})`);
+      const blockEl = Array.from(f12.body.querySelectorAll("p")).find((p) => p.textContent?.includes("Block target sentence"));
+      const top = blockEl ? blockEl.getBoundingClientRect().top - v.scroller.getBoundingClientRect().top : NaN;
+      top >= 0 && top < 60 ? pass(`Block: a block reference scrolls to its block (${top.toFixed(0)}px from the top)`) : fail(`Block: the block is ${top.toFixed(0)}px from the top`);
     }
-    const f5 = must(v.frames.find((f) => f.file.basename === "Note 5"), "Note 5 frame");
+    // The title's menu is the file menu of Obsidian and other plugins.
+    const f15b = must(await v.ensureFrame(byName("Note 15")), "Note 15 frame");
+    let menuFile: TAbstractFile | null = null;
+    let shown: Menu | null = null;
+    const ref = app.workspace.on("file-menu", (menu, file) => {
+      menuFile = file;
+      shown = menu;
+    });
+    f15b.titleEl.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+    app.workspace.offref(ref);
+    (shown as Menu | null)?.hide();
+    menuFile === f15b.file ? pass("Title: right-click shows the note's file menu") : fail("Title: right-click did not show the file menu");
+    const f5 = must(await v.ensureFrame(byName("Note 5")), "Note 5 frame");
     v.scrollToFrame(f5, false);
     await waitFor(() => f5.state === "rendered", 2e3);
     await wait(200);
@@ -172,15 +203,51 @@ ${paragraphs(i)}
       await wait(600);
       const d5 = await app.vault.read(f5.file);
       d5.includes("- [x] Checkbox test") ? pass("Checkbox: clicking toggled the task in the note") : fail("Checkbox: clicking did not change the note");
-      if (v.editing) await v.exitEdit("self-test");
     }
     const link = f5.body.querySelector("a.internal-link");
     link ? pass("Link: internal link was rendered") : fail("Link: internal link was not rendered");
-    const f6 = must(v.frames.find((f) => f.file.basename === "Note 6"), "Note 6 frame");
+    const f6 = must(await v.ensureFrame(byName("Note 6")), "Note 6 frame");
     await app.vault.process(f6.file, (d) => d + "\nA sentence added externally.\n");
     await wait(600);
     f6.state !== "rendered" || f6.body.textContent.includes("A sentence added externally.") ? pass("External change: the shown note was re-rendered") : fail("External change: not reflected");
-    const f8 = must(v.frames.find((f) => f.file.basename === "Note 8"), "Note 8 frame");
+    // Clicking a note's text opens it in the normal editor at the line clicked; toggling back keeps the place.
+    const f13 = must(await v.ensureFrame(byName("Note 13")), "Note 13 frame");
+    v.scrollToFrame(f13, false);
+    await wait(300);
+    const para = must(Array.from(f13.body.querySelectorAll("p")).find((p) => p.textContent?.startsWith("Paragraph 3 of Note 13.")), "Paragraph 3 of Note 13");
+    const data13 = await app.vault.read(f13.file);
+    const want = data13.split("\n").findIndex((l) => l.startsWith("Paragraph 3 of Note 13."));
+    const r = para.getBoundingClientRect();
+    para.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: r.left + 5, clientY: r.top + 5 }));
+    await waitFor(() => leaf.view instanceof MarkdownView && leaf.view.file === f13.file, 3e3);
+    const mv = leaf.view;
+    if (!(mv instanceof MarkdownView)) {
+      fail("Edit: clicking the text did not open the normal editor");
+    } else {
+      pass("Edit: clicking the text opened the normal editor in the same tab");
+      await wait(300);
+      const cur = mv.editor.getCursor().line;
+      cur === want ? pass(`Edit: the cursor is on the line clicked (line ${want + 1})`) : fail(`Edit: the cursor is on line ${cur + 1}, not ${want + 1}`);
+      mv.editor.setCursor({ line: want, ch: 0 });
+      mv.editor.scrollIntoView({ from: { line: want, ch: 0 }, to: { line: want, ch: 0 } }, false);
+      await wait(300);
+      await plugin.toggleCurrent(null, leaf);
+      await waitFor(() => leaf.view instanceof StriderView && leaf.view.started, 3e3);
+      const back = leaf.view;
+      if (!(back instanceof StriderView)) {
+        fail("Back: the tab did not return to continuous view");
+      } else {
+        await wait(500);
+        const p3 = back.frames.find((f) => f.file === f13.file)?.body.querySelectorAll("p");
+        const target = p3 ? Array.from(p3).find((p) => p.textContent?.startsWith("Paragraph 3 of Note 13.")) : undefined;
+        const sc = back.scroller.getBoundingClientRect();
+        const tr = target?.getBoundingClientRect();
+        back.current?.file === f13.file && tr && tr.bottom > sc.top && tr.top < sc.bottom ? pass("Back: continuous view returned to the place shown in the editor") : fail(`Back: current=${back.current?.file.basename ?? "none"}, paragraph ${tr ? `${(tr.top - sc.top).toFixed(0)}px from the top` : "not rendered"}`);
+      }
+    }
+    if (!(leaf.view instanceof StriderView)) throw new Error("the test tab is no longer in continuous view");
+    v = leaf.view;
+    const f8 = must(await v.ensureFrame(byName("Note 8")), "Note 8 frame");
     v.scrollToFrame(f8, false);
     await wait(400);
     const anchorTop = v.frameTop(f8);
@@ -196,6 +263,17 @@ ${paragraphs(i)}
     Math.abs(anchorTop2 - anchorTop) < 3 ? pass("Rebuild: the centered note kept its position") : fail(`Rebuild: position shifted (${(anchorTop2 - anchorTop).toFixed(1)}px)`);
     const st = readState(v.getState());
     st.file && Number.isFinite(st.offset) ? pass(`State: saved (${st.file.split("/").pop() ?? ""}, ${st.offset ?? 0}px)`) : fail("State: not saved");
+    // Combining writes every note in range into one note, in order, and opens it in a normal tab.
+    const combined = createdFolder instanceof TFolder ? await v.combineToNote(createdFolder) : null;
+    if (!combined) {
+      fail("Combine: no note was created");
+    } else {
+      const text = await app.vault.read(combined);
+      const i1 = text.indexOf("# Note 1\n");
+      const i30 = text.indexOf("# Note 30\n");
+      i1 >= 0 && i30 > i1 && !text.includes("# Note 9\n") ? pass(`Combine: "${combined.basename}" holds the notes in reading order`) : fail("Combine: the combined note is incomplete or out of order");
+      app.workspace.getLeavesOfType("markdown").filter((l) => l.view instanceof MarkdownView && l.view.file === combined).forEach((l) => l.detach());
+    }
   } catch (e) {
     fail(`Self-test aborted (${errorMessage(e)})`);
     origError(e);
