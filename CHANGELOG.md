@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.0
+
+- Added: **Continue into other folders**. At the start or end of a folder, a button reads on into the previous or next folder, in file explorer order, without leaving your place. The view's **More options** menu and the command **Toggle continuing into other folders** turn it on and off for the tab; the tab keeps the choice. The setting **Reading range** is still the default for new tabs.
+- Added: clicking the empty space to the left or right of a note also opens it in the normal editor, with the cursor on the line beside the click. Before, only a click on the note's text did.
+
 ## 1.4.0
 
 - Added: **Find in continuous view** (`Ctrl/Cmd+F`, the search icon at the top right, or the command) searches every note in the page. All matches are highlighted; `Enter` and `Shift+Enter`, or the arrows, move through them, loading other notes as needed.

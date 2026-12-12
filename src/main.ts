@@ -103,6 +103,11 @@ export default class PageStrider extends Plugin {
       checkCallback: (checking: boolean) => this.withActiveView(checking, (v) => v.openFind())
     });
     this.addCommand({
+      id: "toggle-cross-folders",
+      name: t("toggleCrossFolders"),
+      checkCallback: (checking: boolean) => this.withActiveView(checking, (v) => void v.setCrossFolders(!v.effectiveCrossFolders))
+    });
+    this.addCommand({
       id: "combine-notes",
       name: t("combineNotes"),
       checkCallback: (checking: boolean) => this.withActiveView(checking, (v) => void v.combineToNote())

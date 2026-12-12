@@ -151,6 +151,8 @@ export class StriderView extends FileView {
   overrideCrossFolders: boolean | null = null;
   startGen = 0;
   scopeFolder: TFolder | null = null;
+  /** Whether notes lie before and after the folder in the vault's order; reset when the order changes. */
+  beyondFolder: { before: boolean; after: boolean } | null = null;
   lastGoodState: { file: string; offset: number } | null = null;
   find: FindState = { query: "", notes: [], noteIdx: 0, matchIdx: 0, gen: 0 };
   findOpen = false;
@@ -361,6 +363,7 @@ export class StriderView extends FileView {
         if (this.neighbor(first.file, -1)) this.scheduleTick();
       }
     }, { passive: true });
+    this.registerDomEvent(c, "click", (e) => this.onMarginClick(e));
     // Touch counterpart of the wheel handler: pulling down at the top loads the previous note.
     this.registerDomEvent(c, "touchmove", () => {
       if (c.scrollTop <= 1 && this.frames.length > 0) this.scheduleTick();
@@ -404,6 +407,8 @@ export class StriderView extends FileView {
     super.onPaneMenu(menu, source);
     menu.addItem((i) => i.setSection("pane").setTitle(t("switchToNormal")).setIcon("file-text").onClick(() => void this.plugin.toggleCurrent(this)));
     menu.addItem((i) => i.setSection("find").setTitle(t("findInPage")).setIcon("search").onClick(() => this.openFind()));
+    menu.addItem((i) => i.setSection("find").setTitle(t("crossFolders")).setIcon("folders").setChecked(this.effectiveCrossFolders)
+      .onClick(() => void this.setCrossFolders(!this.effectiveCrossFolders)));
     menu.addItem((i) => i.setSection("action").setTitle(t("combineNotes")).setIcon("files").setDisabled(!this.order.length).onClick(() => void this.combineToNote()));
     // As in the normal view: the note on screen's own menu.
     const file = this.current?.file;
@@ -437,6 +442,41 @@ export class StriderView extends FileView {
   setOrder(order: TFile[]): void {
     this.order = order;
     this.orderIndex = new Map(order.map((f, i) => [f, i]));
+    this.beyondFolder = null;
+  }
+  /**
+   * Reads on into the other folders (in file explorer order), or back to the folder of the note on screen.
+   * Applies to this tab only, keeps the place, and is kept with the tab.
+   */
+  async setCrossFolders(cross: boolean): Promise<void> {
+    if (cross === this.effectiveCrossFolders) return;
+    this.overrideCrossFolders = cross;
+    if (!cross) this.scopeFolder = this.current?.file.parent ?? this.frames[0]?.file.parent ?? this.app.vault.getRoot();
+    this.updateAllHeaders();
+    await this.reorder();
+    this.updateMarkers();
+    this.plugin.updateStatusBar();
+    this.app.workspace.requestSaveLayout();
+  }
+  /**
+   * Whether notes outside the folder come before and after it in the whole vault's order, so that the
+   * folder's start and end can offer to read on. Computed once per order.
+   */
+  notesBeyondFolder(): { before: boolean; after: boolean } {
+    if (this.beyondFolder) return this.beyondFolder;
+    const first = this.order[0];
+    const last = this.order[this.order.length - 1];
+    let res = { before: false, after: false };
+    if (first && last) {
+      try {
+        const all = this.plugin.orderProvider.notes(first, true, this.noteFilter());
+        res = { before: all.indexOf(first) > 0, after: all.lastIndexOf(last) < all.length - 1 && all.includes(last) };
+      } catch {
+        // Without the vault's order, the markers simply offer nothing.
+      }
+    }
+    this.beyondFolder = res;
+    return res;
   }
   async start(path: string, offset = 0, target: Target = {}): Promise<void> {
     this.ensureDom();
@@ -761,10 +801,19 @@ export class StriderView extends FileView {
     const atBottom = !!last && !this.neighbor(last.file, 1);
     const folderPath = first?.file.parent?.path;
     const where = this.effectiveCrossFolders ? t("scopeVault") : t("scopeFolder", folderPath === "/" || !folderPath ? t("vaultRoot") : folderPath);
-    this.topMarker.setText(atTop ? t("markerTop", where) : "");
-    this.bottomMarker.setText(atBottom ? t("markerBottom", where) : "");
+    const beyond = !this.effectiveCrossFolders && (atTop || atBottom) ? this.notesBeyondFolder() : { before: false, after: false };
+    this.fillMarker(this.topMarker, atTop ? t("markerTop", where) : "", atTop && beyond.before ? t("continuePrevFolder") : null);
+    this.fillMarker(this.bottomMarker, atBottom ? t("markerBottom", where) : "", atBottom && beyond.after ? t("continueNextFolder") : null);
     this.topMarker.toggleClass("ps-hidden", !atTop);
     this.bottomMarker.toggleClass("ps-hidden", !atBottom);
+  }
+  /** A start or end marker: its text, and a button to read on into the other folders when there are any. */
+  fillMarker(el: HTMLElement, text: string, continueLabel: string | null): void {
+    el.empty();
+    el.createSpan({ text });
+    if (!continueLabel) return;
+    const b = el.createEl("button", { cls: "ps-marker-continue", text: continueLabel });
+    b.addEventListener("click", () => void this.setCrossFolders(true));
   }
   // ---------- Current note, unrendering and trimming ----------
   updateCurrent(force = false): void {
@@ -861,13 +910,48 @@ export class StriderView extends FileView {
     void this.editInNormalView(f, e);
   }
   /**
-   * Switches this tab to Obsidian's normal editor for the note, with the cursor on the line clicked
-   * (found from the text clicked, or from where in the note the click was).
+   * A click in the empty space left or right of the notes edits the note level with it, as a click on
+   * its text does, with the cursor on the line beside the click.
    */
-  async editInNormalView(f: Frame, e: MouseEvent | null): Promise<void> {
+  onMarginClick(e: MouseEvent): void {
+    // Margins are not part of any element inside the view, so a click there targets the view itself.
+    if (e.target !== this.scroller || e.button !== 0) return;
+    if (this.scroller.win.getSelection()?.toString()) return;
+    const y = e.clientY;
+    const f = this.frames.find((fr) => {
+      const r = fr.el.getBoundingClientRect();
+      return r.height > 0 && y >= r.top && y < r.bottom;
+    });
+    if (!f || (f.state !== "rendered" && f.state !== "placeholder")) return;
+    void this.editInNormalView(f, e, this.blockAtY(f, y));
+  }
+  /** The innermost block of the note's text level with a height on screen, or the nearest one; null if none. */
+  blockAtY(f: Frame, y: number): Element | null {
+    let best: Element | null = null;
+    let bestDist = Infinity;
+    for (const el of Array.from(f.body.querySelectorAll(BLOCK_SELECTOR))) {
+      if (el.closest(".internal-embed, .ps-properties")) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height <= 0) continue;
+      const dist = y < r.top ? r.top - y : y >= r.bottom ? y - r.bottom : 0;
+      // Later blocks in document order are nested deeper (a list item's paragraph), so ties go to them.
+      if (dist <= bestDist) {
+        best = el;
+        bestDist = dist;
+      }
+      if (r.top > y && dist > bestDist) break;
+    }
+    return best;
+  }
+  /**
+   * Switches this tab to Obsidian's normal editor for the note, with the cursor on the line clicked
+   * (found from the text clicked, or from where in the note the click was). `block` is the block of the
+   * note's text to take the line from, when the click was not on the text itself.
+   */
+  async editInNormalView(f: Frame, e: MouseEvent | null, block?: Element | null): Promise<void> {
     let line: number | undefined;
     try {
-      line = await this.lineAt(f, e);
+      line = await this.lineAt(f, e, block);
     } catch {
       line = undefined;
     }
@@ -876,11 +960,11 @@ export class StriderView extends FileView {
     await this.leaf.openFile(f.file, { active: true, state: { mode: "source" }, eState: line === undefined ? undefined : { line } });
   }
   /** The line of the note under a click in its rendered frame, or undefined. */
-  async lineAt(f: Frame, e: MouseEvent | null): Promise<number | undefined> {
+  async lineAt(f: Frame, e: MouseEvent | null, blockEl?: Element | null): Promise<number | undefined> {
     if (!e) return undefined;
     const data = await this.app.vault.cachedRead(f.file);
     const target = isElement(e.target) ? e.target : null;
-    const block = target?.closest(BLOCK_SELECTOR);
+    const block = blockEl !== undefined ? blockEl : target?.closest(BLOCK_SELECTOR);
     const found = lineOfBlockText(data, block?.textContent ?? "");
     if (found !== null) return found;
     const lines = data.split("\n");
