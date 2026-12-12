@@ -956,8 +956,7 @@ export class StriderView extends FileView {
       line = undefined;
     }
     if (isDestroyed(f)) return;
-    this.plugin.normalLeaves.set(this.leaf, f.file);
-    await this.leaf.openFile(f.file, { active: true, state: { mode: "source" }, eState: line === undefined ? undefined : { line } });
+    await this.plugin.openNormal(this.leaf, f.file, { mode: "source", line });
   }
   /** The line of the note under a click in its rendered frame, or undefined. */
   async lineAt(f: Frame, e: MouseEvent | null, blockEl?: Element | null): Promise<number | undefined> {
@@ -1008,8 +1007,7 @@ export class StriderView extends FileView {
   }
   async openInTab(file: TFile, newLeaf: PaneType | boolean): Promise<void> {
     const leaf = this.app.workspace.getLeaf(newLeaf);
-    this.plugin.normalLeaves.set(leaf, file);
-    await leaf.openFile(file);
+    await this.plugin.openNormal(leaf, file);
   }
   /** The menu of a note title: open it, then the file menu of Obsidian and other plugins. */
   showFileMenu(file: TFile, evt: MouseEvent): void {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.1
+
+- Fixed: with another plugin that opens notes in its own view (for example Related Reel), clicking a note's text or the space beside it, the page icon, or a note's title showed that plugin's view instead of Obsidian's editor. Page Strider now opens the normal editor directly, without going through `openFile`, and asks such plugins to leave that tab in the normal view.
+
 ## 1.5.0
 
 - Added: **Continue into other folders**. At the start or end of a folder, a button reads on into the previous or next folder, in file explorer order, without leaving your place. The view's **More options** menu and the command **Toggle continuing into other folders** turn it on and off for the tab; the tab keeps the choice. The setting **Reading range** is still the default for new tabs.

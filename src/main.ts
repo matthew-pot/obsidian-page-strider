@@ -6,7 +6,7 @@ import { DEFAULT_SETTINGS, StriderSettingTab, StriderSettings, mergeSettings } f
 import { runSelfTest } from "./selftest";
 import { RecoverModal, findEmptiedNotes } from "./recover";
 import { t } from "./i18n";
-import { FileExplorerView, floatingSplit, isUserIgnored } from "./internals";
+import { FileExplorerView, floatingSplit, isUserIgnored, keepNormalInOtherPlugins } from "./internals";
 
 export type LogLevel = "INFO" | "PASS" | "FAIL";
 export interface LogEntry {
@@ -369,10 +369,7 @@ export default class PageStrider extends Plugin {
     if (sv) {
       const file2 = sv.current?.file;
       const leaf = sv.leaf;
-      if (file2) {
-        this.normalLeaves.set(leaf, file2);
-        await leaf.openFile(file2);
-      }
+      if (file2) await this.openNormal(leaf, file2);
       return;
     }
     let leaf: WorkspaceLeaf | null = target ?? this.app.workspace.getActiveViewOfType(MarkdownView)?.leaf ?? null;
@@ -389,6 +386,19 @@ export default class PageStrider extends Plugin {
     this.normalLeaves.delete(leaf);
     const state: StriderState = { file: file.path, offset: 0, ...(line !== null && line > 0 ? { line } : {}) };
     await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { ...state } });
+  }
+  /**
+   * Shows `file` in Obsidian's normal Markdown view in `leaf`, and keeps that tab normal for this note.
+   * It does not go through WorkspaceLeaf.openFile(), which other plugins may wrap to open notes in their own
+   * view, and tells such plugins to leave the tab alone. `mode` "source" opens the editor; without it the
+   * user's default mode is used.
+   */
+  async openNormal(leaf: WorkspaceLeaf, file: TFile, opts: { mode?: "source"; line?: number; active?: boolean } = {}): Promise<void> {
+    this.normalLeaves.set(leaf, file);
+    keepNormalInOtherPlugins(this.app, leaf, file, this.manifest.id);
+    const state: Record<string, unknown> = { file: file.path };
+    if (opts.mode) state.mode = opts.mode;
+    await leaf.setViewState({ type: "markdown", active: opts.active ?? true, state }, opts.line === undefined ? undefined : { line: opts.line });
   }
   async openView(file: TFile, extraState: StriderState = {}): Promise<WorkspaceLeaf> {
     const leaf = this.app.workspace.getLeaf("tab");

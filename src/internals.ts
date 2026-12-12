@@ -149,3 +149,20 @@ export function errorMessage(e: unknown): string {
 export function isFolder(f: TAbstractFile): f is TFolder {
   return f instanceof TFolder;
 }
+
+/**
+ * Plugins that, like Page Strider, turn notes opened in a tab into their own view, and keep a WeakMap of
+ * the tabs to leave in the normal view (Related Reel: `autoOpen.normalLeaves`). Page Strider adds the tab
+ * there when it opens a note in the normal editor on purpose, so that the other plugin does not take the
+ * tab over. Only plugins with exactly that shape are touched.
+ */
+export function keepNormalInOtherPlugins(app: App, leaf: WorkspaceLeaf, file: TFile, selfId: string): void {
+  const plugins = (app as unknown as { plugins?: { plugins?: Record<string, unknown> } }).plugins?.plugins;
+  if (!plugins || typeof plugins !== "object") return;
+  for (const [id, p] of Object.entries(plugins)) {
+    if (id === selfId || !p || typeof p !== "object") continue;
+    const auto = (p as { autoOpen?: unknown }).autoOpen;
+    const map = auto && typeof auto === "object" ? (auto as { normalLeaves?: unknown }).normalLeaves : undefined;
+    if (map instanceof WeakMap) map.set(leaf, file);
+  }
+}
