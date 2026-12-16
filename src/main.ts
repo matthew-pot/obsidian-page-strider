@@ -1,4 +1,4 @@
-import { FileView, MarkdownView, Notice, OpenViewState, Plugin, TFile, TFolder, WorkspaceLeaf, apiVersion, debounce } from "obsidian";
+import { FileView, MarkdownView, Notice, OpenViewState, Platform, Plugin, TFile, TFolder, WorkspaceLeaf, apiVersion, debounce, setIcon } from "obsidian";
 import { around } from "monkey-around";
 import { VIEW_TYPE, StriderState, StriderView, lineFromEphemeral } from "./view";
 import { OrderProvider } from "./order";
@@ -6,7 +6,7 @@ import { DEFAULT_SETTINGS, SETTINGS_VERSION, StriderSettingTab, StriderSettings,
 import { runSelfTest } from "./selftest";
 import { RecoverModal, findEmptiedNotes } from "./recover";
 import { t } from "./i18n";
-import { FileExplorerView, floatingSplit, isUserIgnored, keepNormalInOtherPlugins } from "./internals";
+import { FileExplorerView, floatingSplit, isUserIgnored, keepNormalInOtherPlugins, relatedReelFile, waitAtMost } from "./internals";
 
 export type LogLevel = "INFO" | "PASS" | "FAIL";
 export interface LogEntry {
@@ -16,6 +16,8 @@ export interface LogEntry {
 }
 
 const RECENT_CREATE_TTL_MS = 5e3;
+/** The status bar icon answers clicks again after this long, even if a tab is still being switched. */
+const SWITCH_WAIT_MS = 1500;
 export default class PageStrider extends Plugin {
   /**
    * The plugin's own settings. Declared here so that it does not refer to Plugin.settings,
@@ -29,6 +31,9 @@ export default class PageStrider extends Plugin {
   layoutReady = false;
   declare orderProvider: OrderProvider;
   statusEl: HTMLElement | null = null;
+  /** The status bar icon that shows whether continuous view is on, and turns it on and off. */
+  modeEl: HTMLElement | null = null;
+  switchingMode = false;
   normalLeaves = new WeakMap<WorkspaceLeaf, TFile>();
   convertingLeaves = new WeakSet<WorkspaceLeaf>();
   recentlyCreated = new Map<TFile, number>();
@@ -54,12 +59,14 @@ export default class PageStrider extends Plugin {
     this.addSettingTab(new StriderSettingTab(this.app, this));
     this.statusEl = this.addStatusBarItem();
     this.statusEl.addClass("ps-status");
+    this.addModeIcon();
     this.updateStatusBar();
     this.normalLeaves = new WeakMap();
     this.convertingLeaves = new WeakSet();
     this.recentlyCreated = new Map();
     this.patchLeafOpenFile();
-    this.addRibbonIcon("scroll-text", t("toggleView"), () => void this.toggleCurrent());
+    // Phones and tablets have no status bar, so the icon is in the ribbon menu there. Elsewhere one icon is enough.
+    if (Platform.isMobile) this.addRibbonIcon("scroll-text", t("toggleView"), () => void this.toggleCurrent());
     this.addCommand({
       id: "toggle",
       name: t("toggleView"),
@@ -133,6 +140,7 @@ export default class PageStrider extends Plugin {
     this.registerEvent(this.app.workspace.on("layout-change", () => {
       this.patchLeafOpenFile();
       this.patchExplorer();
+      this.updateModeIcon();
       if (this.layoutReady) this.convertAllMarkdownLeaves();
     }));
     this.app.workspace.onLayoutReady(() => {
@@ -140,7 +148,7 @@ export default class PageStrider extends Plugin {
       // Continuous tabs present at load mean Page Strider was in use before this load (restored from the layout, or
       // left open by the version being updated). Only then can an older version have emptied a note while unloading.
       const hadContinuousTabs = this.app.workspace.getLeavesOfType(VIEW_TYPE).length > 0;
-      this.patchLeafOpenFile();
+      this.patchLeafOpenFile(true);
       this.registerEvent(this.app.vault.on("create", (f) => {
         if (f instanceof TFile && !this.testing) {
           const now = Date.now();
@@ -297,8 +305,15 @@ export default class PageStrider extends Plugin {
     }
     return true;
   }
-  /** Wraps WorkspaceLeaf.openFile so notes open directly in continuous view. */
-  patchLeafOpenFile(): void {
+  /**
+   * Wraps WorkspaceLeaf.openFile so notes open directly in continuous view. The plugin that wrapped it last decides
+   * first; `again` wraps it anew, so that another plugin that opens notes in its own view does not come first.
+   */
+  patchLeafOpenFile(again = false): void {
+    if (again) {
+      this.leafUnpatch?.();
+      this.leafUnpatch = null;
+    }
     if (this.leafUnpatch) return;
     const sampleLeaf = this.app.workspace.getMostRecentLeaf() ?? this.orderProvider?.explorerLeaf() ?? this.getMainLeaves()[0] ?? null;
     const proto = (typeof WorkspaceLeaf === "function" ? WorkspaceLeaf.prototype : null)
@@ -347,6 +362,8 @@ export default class PageStrider extends Plugin {
     const subpath = typeof rawSub === "string" ? rawSub : undefined;
     const isActive = this.app.workspace.getActiveViewOfType(MarkdownView)?.leaf === leaf;
     this.convertingLeaves.add(leaf);
+    // Another plugin that converts notes to its own view is about to do so with this one too.
+    keepNormalInOtherPlugins(this.app, leaf, file, this.manifest.id);
     window.setTimeout(() => void (async () => {
       try {
         if (!this.settings.autoOpen || this.testing) return;
@@ -380,7 +397,7 @@ export default class PageStrider extends Plugin {
       const t2 = this.getTargetMainLeaf();
       if (t2 && this.getMarkdownLeafFile(t2)) leaf = t2;
     }
-    const file = this.getMarkdownLeafFile(leaf);
+    const file = this.getMarkdownLeafFile(leaf) ?? relatedReelFile(this.app, leaf);
     if (!leaf || !file || file.extension !== "md") {
       new Notice(t("noticeOpenNoteFirst"));
       return;
@@ -402,6 +419,64 @@ export default class PageStrider extends Plugin {
     const state: Record<string, unknown> = { file: file.path };
     if (opts.mode) state.mode = opts.mode;
     await leaf.setViewState({ type: "markdown", active: opts.active ?? true, state }, opts.line === undefined ? undefined : { line: opts.line });
+  }
+  /**
+   * Whether continuous view is on, as the status bar icon shows it: the view of the tab in use when it shows a note,
+   * otherwise what the next note opened will get.
+   */
+  isContinuousOn(): boolean {
+    const leaf = this.getTargetMainLeaf();
+    // A continuous tab without a note (deleted, for example) has nothing to switch.
+    if (leaf?.view instanceof StriderView && leaf.view.current) return true;
+    if (this.getMarkdownLeafFile(leaf)?.extension === "md" || relatedReelFile(this.app, leaf)) return false;
+    return this.settings.autoOpen;
+  }
+  /**
+   * Turns continuous view on or off for the open tabs and for the notes opened from now on (the setting "Open notes
+   * in continuous view"). toggleCurrent(), by contrast, switches one tab, until another note is opened in it.
+   */
+  async setContinuous(on: boolean): Promise<void> {
+    if (this.switchingMode) return;
+    this.switchingMode = true;
+    try {
+      this.settings.autoOpen = on;
+      await this.saveSettings();
+      await waitAtMost(this.switchTabs(on), SWITCH_WAIT_MS, (e) => console.error("[Page Strider] could not switch a tab", e));
+    } finally {
+      this.switchingMode = false;
+      this.updateStatusBar();
+    }
+  }
+  async switchTabs(on: boolean): Promise<void> {
+    const target = this.getTargetMainLeaf();
+    if (on) {
+      this.patchLeafOpenFile(true);
+      // The tab in use is switched even when it was put in the normal view on purpose (for example to edit), or
+      // shows its note in Related Reel.
+      const isNote = this.getMarkdownLeafFile(target)?.extension === "md" || !!relatedReelFile(this.app, target);
+      const switched = target && isNote ? this.toggleCurrent(null, target) : null;
+      this.convertAllMarkdownLeaves();
+      await switched;
+    } else {
+      // The tab in use first: background tabs may be slow to load.
+      const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE).filter((l) => this.isMainAreaLeaf(l));
+      leaves.sort((x, y) => Number(y === target) - Number(x === target));
+      for (const leaf of leaves) {
+        // Turned on again while background tabs were still being switched.
+        if (this.settings.autoOpen) return;
+        const file = this.getStriderLeafFile(leaf);
+        if (!file) continue;
+        await this.openNormal(leaf, file, { active: leaf === target });
+        // Normal because continuous view is off, not as an exception: turning it on brings the tab back.
+        this.normalLeaves.delete(leaf);
+      }
+    }
+  }
+  /** The note a continuous tab shows, also for a background tab that Obsidian has not loaded yet. */
+  getStriderLeafFile(leaf: WorkspaceLeaf): TFile | null {
+    if (leaf.view instanceof StriderView && leaf.view.current) return leaf.view.current.file;
+    const path = leaf.getViewState().state?.file;
+    return typeof path === "string" ? this.app.vault.getFileByPath(path) : null;
   }
   async openView(file: TFile, extraState: StriderState = {}): Promise<WorkspaceLeaf> {
     const leaf = this.app.workspace.getLeaf("tab");
@@ -432,7 +507,28 @@ export default class PageStrider extends Plugin {
       for (const v of this.getViews()) v.scheduleReorder();
     }
   }
+  addModeIcon(): void {
+    const el = this.addStatusBarItem();
+    this.modeEl = el;
+    el.addClass("ps-mode", "mod-clickable");
+    el.setAttrs({ role: "button", tabindex: "0", "data-tooltip-position": "top" });
+    setIcon(el.createSpan({ cls: "ps-mode-icon" }), "scroll-text");
+    const toggle = () => void this.setContinuous(!this.isContinuousOn());
+    el.addEventListener("click", toggle);
+    el.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      toggle();
+    });
+  }
+  updateModeIcon(): void {
+    if (!this.modeEl) return;
+    const on = this.isContinuousOn();
+    this.modeEl.toggleClass("is-on", on);
+    this.modeEl.setAttrs({ "aria-pressed": String(on), "aria-label": on ? t("modeOn") : t("modeOff") });
+  }
   updateStatusBar(view?: StriderView): void {
+    this.updateModeIcon();
     if (!this.statusEl) return;
     const v = view ?? this.app.workspace.getActiveViewOfType(StriderView);
     if (!v || !v.current) {

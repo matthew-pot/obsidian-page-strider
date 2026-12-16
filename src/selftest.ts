@@ -225,6 +225,7 @@ ${paragraphs(i)}
       fail("Edit: clicking the text did not open the normal editor");
     } else {
       pass("Edit: clicking the text opened the normal editor in the same tab");
+      !plugin.isContinuousOn() ? pass("Status bar: the icon shows continuous view as off in the normal editor") : fail("Status bar: the icon shows continuous view as on in the normal editor");
       await wait(300);
       const cur = mv.editor.getCursor().line;
       cur === want ? pass(`Edit: the cursor is on the line clicked (line ${want + 1})`) : fail(`Edit: the cursor is on line ${cur + 1}, not ${want + 1}`);
@@ -238,6 +239,7 @@ ${paragraphs(i)}
         fail("Back: the tab did not return to continuous view");
       } else {
         await wait(500);
+        plugin.isContinuousOn() ? pass("Status bar: the icon shows continuous view as on again") : fail("Status bar: the icon shows continuous view as off in continuous view");
         const p3 = back.frames.find((f) => f.file === f13.file)?.body.querySelectorAll("p");
         const target = p3 ? Array.from(p3).find((p) => p.textContent?.startsWith("Paragraph 3 of Note 13.")) : undefined;
         const sc = back.scroller.getBoundingClientRect();

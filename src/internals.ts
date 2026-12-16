@@ -166,3 +166,36 @@ export function keepNormalInOtherPlugins(app: App, leaf: WorkspaceLeaf, file: TF
     if (map instanceof WeakMap) map.set(leaf, file);
   }
 }
+
+/**
+ * Waits for `work`, but no longer than `ms`. Returns false when the time ran out; the work itself goes on.
+ * An error after that is passed to `onLateError`, since nobody awaits the work any more.
+ */
+export async function waitAtMost(work: Promise<unknown>, ms: number, onLateError: (e: unknown) => void = () => {}): Promise<boolean> {
+  let timer = 0;
+  let late = false;
+  const done = work.then(() => true, (e: unknown) => {
+    if (!late) throw e;
+    onLateError(e);
+    return false;
+  });
+  const timeout = new Promise<boolean>((resolve) => {
+    timer = window.setTimeout(() => {
+      late = true;
+      resolve(false);
+    }, ms);
+  });
+  try {
+    return await Promise.race([done, timeout]);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+/** The note shown in a tab that Related Reel has taken over (its view state: `current`, or `origin`), or null. */
+export function relatedReelFile(app: App, leaf: WorkspaceLeaf | null | undefined): TFile | null {
+  if (!leaf || leaf.view.getViewType() !== "related-reel") return null;
+  const state = leaf.getViewState().state;
+  const path = state?.current ?? state?.origin;
+  return typeof path === "string" ? app.vault.getFileByPath(path) : null;
+}

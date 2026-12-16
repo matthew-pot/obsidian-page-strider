@@ -122,3 +122,23 @@ input.ps-invalid { border-color: var(--text-error); }
   margin: var(--size-4-2, 8px) auto 0;
   font-size: var(--font-ui-small);
 }
+
+/* Status bar icon: continuous view on (accent color on a tint) or off (faint, struck through). */
+.status-bar-item.ps-mode { color: var(--text-faint); }
+.status-bar-item.ps-mode.is-on {
+  color: var(--text-accent);
+  background-color: hsla(var(--interactive-accent-hsl), 0.15);
+}
+.ps-mode-icon {
+  position: relative;
+  display: inline-flex;
+}
+.ps-mode:not(.is-on) .ps-mode-icon::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: -10%;
+  width: 120%;
+  border-top: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}

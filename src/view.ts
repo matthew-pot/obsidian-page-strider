@@ -5,7 +5,7 @@ import {
 import { t } from "./i18n";
 import {
   errorMessage, isElement, isUserIgnored, loadViewFile, openGlobalSearch, promptForFileRename, startFileDrag,
-  updateLeafHeader, viewTitleEl,
+  updateLeafHeader, viewTitleEl, waitAtMost,
 } from "./internals";
 import type { OrderBase } from "./order";
 import type PageStrider from "./main";
@@ -24,6 +24,11 @@ export const VIEW_TYPE = "page-strider";
 const DOM_BUFFER = 10;
 /** Block elements that hold the text of one line or paragraph of a rendered note. */
 const BLOCK_SELECTOR = "p, li, h1, h2, h3, h4, h5, h6, td, th, pre, blockquote, .callout-title, dt, dd";
+/**
+ * How long to wait for a note to be read or rendered, in milliseconds. Rendering waits for the code blocks and embeds
+ * of other plugins, which can take long or never finish; one such note must not keep the others from loading.
+ */
+const RENDER_WAIT_MS = 1000;
 /** Space kept above a note's heading, line or search match scrolled to the top. */
 const TOP_MARGIN = 12;
 
@@ -576,9 +581,17 @@ export class StriderView extends FileView {
   async renderFrame(f: Frame): Promise<void> {
     if (f.state === "destroyed") return;
     const token = ++f.token;
-    let text: string;
+    let text = "";
     try {
-      text = await this.app.vault.cachedRead(f.file);
+      const read = this.app.vault.cachedRead(f.file).then((s) => (text = s));
+      if (!await waitAtMost(read, RENDER_WAIT_MS)) {
+        // Still being read (for example downloaded from a cloud drive): shown when it arrives.
+        this.plugin.log("INFO", "A note is slow to read; the others are loaded meanwhile");
+        void read.then(() => {
+          if (token === f.token) void this.renderFrame(f);
+        }, () => {});
+        return;
+      }
     } catch {
       return;
     }
@@ -586,10 +599,15 @@ export class StriderView extends FileView {
     const comp = new Component();
     this.addChild(comp);
     const out = createDiv();
+    // What is rendered so far is shown when the time runs out; the rest appears in it as it is finished.
+    const wait = async (work: Promise<void>) => {
+      if (await waitAtMost(work, RENDER_WAIT_MS, (e) => console.error("[Page Strider] render failed", e))) return;
+      this.plugin.log("INFO", "A note is slow to render; shown as far as it is ready");
+    };
     const { fm, body, fmLines } = splitFrontmatter(text);
     f.fmLines = fmLines;
     try {
-      if (this.settings.showFrontmatter && fm) await this.renderProperties(out, fm, f.file, comp);
+      if (this.settings.showFrontmatter && fm) await wait(this.renderProperties(out, fm, f.file, comp));
       let md = body;
       let rest = 0;
       if (!f.showAll && md.length > this.settings.largeNoteChars) {
@@ -601,7 +619,7 @@ export class StriderView extends FileView {
       if (md.trim() === "") {
         out.createDiv({ cls: "ps-empty-note", text: t("emptyNote") });
       } else {
-        await MarkdownRenderer.render(this.app, md, out.createDiv(), f.file.path, comp);
+        await wait(MarkdownRenderer.render(this.app, md, out.createDiv(), f.file.path, comp));
       }
       if (rest > 0) {
         const more = out.createEl("button", { cls: "ps-more", text: t("showMore", rest.toLocaleString()) });

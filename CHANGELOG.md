@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7.0
+
+- Added: a status bar icon that turns continuous view on and off with one click, without opening another note. It is highlighted while continuous view is on and struck through while it is off. Turning it off switches the open continuous tabs to the normal view, and notes opened afterwards stay in the normal view until you turn it on again (it changes the setting **Open notes in continuous view**). To switch a single tab only, use the page icon at the top right of the tab or the command **Toggle continuous and normal view**, as before.
+- Removed: the scroll icon in the ribbon, now that the status bar has one. It stays on phones and tablets, which have no status bar.
+- Fixed: the continuous view could stay empty, or stop loading more notes, when a note's rendering never finished (for example a code block of another plugin that waits for something). Such a note is now shown as far as it is ready after a second, and the others load as usual.
+- Fixed: with Related Reel also set to open notes in its own view, the two plugins could compete for a tab. While continuous view is on, Page Strider now comes first.
+
 ## 1.6.0
 
 - Changed: scrolling now continues from one folder into the next by default, without a button: **Reading range** defaults to **Continue into the next folder**. Settings saved by earlier versions are moved to it once, since they hold the old default; to stay inside one folder, choose **Stop at the end of the folder** again, and that choice is kept. Tabs where you switched **Continue into other folders** yourself keep their choice.

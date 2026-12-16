@@ -100,6 +100,7 @@ export class StriderSettingTab extends PluginSettingTab {
             s.autoOpen = v;
             await save();
             if (v) this.plugin.convertAllMarkdownLeaves();
+            this.plugin.updateModeIcon();
           }));
         },
       },

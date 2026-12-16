@@ -20,7 +20,9 @@ It suits notes whose order means something: daily notes, meeting notes, chapters
 
 ## How it behaves by default
 
-With the default settings, notes you open from the file explorer, search, quick switcher or links open in continuous view. To use the normal single-note view for a tab, click the page icon at the top right of the tab or the scroll icon in the ribbon. Opening another note in that tab returns it to continuous view.
+With the default settings, notes you open from the file explorer, search, quick switcher or links open in continuous view. To use the normal single-note view for a tab, click the page icon at the top right of the tab. Opening another note in that tab returns it to continuous view.
+
+To turn continuous view off altogether, click the scroll icon in the status bar at the bottom right; click it again to turn it back on. The icon is highlighted while continuous view is on and struck through while it is off. It switches the open tabs and changes the setting **Open notes in continuous view**, so notes you open afterwards follow it too. (Obsidian has no status bar on phones and tablets: use the setting there. The scroll icon in the ribbon menu switches the current tab.)
 
 Newly created notes open in the normal view so you can type the title right away. So do notes that another plugin opens to edit them (in source mode), so that the plugin finds the editor it expects. To open notes in the normal view by default, turn off **Open notes in continuous view** in the plugin settings.
 
