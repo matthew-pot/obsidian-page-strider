@@ -38,8 +38,6 @@ export const ptBR: Strings = {
   toggleCrossFolders: "Ativar ou desativar continuar em outras pastas",
   continueNextFolder: "Continuar na próxima pasta",
   continuePrevFolder: "Continuar na pasta anterior",
-  statusBar: (name: string, i: number, n: number) => `Contínuo: ${name} (${i}/${n})`,
-  statusBarTitle: (method: string) => `Ordem: ${method}`,
   modeOn: "Visualização contínua: ativada. Clique para desativar.",
   modeOff: "Visualização contínua: desativada. Clique para ativar.",
   setAutoOpenName: "Abrir notas na visualização contínua",

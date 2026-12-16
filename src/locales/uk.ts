@@ -39,8 +39,6 @@ export const uk: Strings = {
   toggleCrossFolders: "Перемкнути читання в інших папках",
   continueNextFolder: "Продовжити в наступній папці",
   continuePrevFolder: "Продовжити в попередній папці",
-  statusBar: (name: string, i: number, n: number) => `Безперервно: ${name} (${i}/${n})`,
-  statusBarTitle: (method: string) => `Порядок: ${method}`,
   modeOn: "Безперервний перегляд: увімкнено. Натисніть, щоб вимкнути.",
   modeOff: "Безперервний перегляд: вимкнено. Натисніть, щоб увімкнути.",
   setAutoOpenName: "Відкривати нотатки в безперервному перегляді",

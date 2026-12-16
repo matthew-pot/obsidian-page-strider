@@ -36,8 +36,6 @@ export const en = {
   toggleCrossFolders: "Toggle continuing into other folders",
   continueNextFolder: "Continue into the next folder",
   continuePrevFolder: "Continue into the previous folder",
-  statusBar: (name: string, i: number, n: number) => `Continuous: ${name} (${i}/${n})`,
-  statusBarTitle: (method: string) => `Order: ${method}`,
   modeOn: "Continuous view: on. Click to turn it off.",
   modeOff: "Continuous view: off. Click to turn it on.",
   setAutoOpenName: "Open notes in continuous view",

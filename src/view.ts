@@ -405,7 +405,7 @@ export class StriderView extends FileView {
     this.frames = [];
     this.current = null;
     this.ro?.disconnect();
-    this.plugin.updateStatusBar();
+    this.plugin.updateModeIcon();
     await super.onClose();
   }
   override onPaneMenu(menu: Menu, source: string): void {
@@ -460,7 +460,7 @@ export class StriderView extends FileView {
     this.updateAllHeaders();
     await this.reorder();
     this.updateMarkers();
-    this.plugin.updateStatusBar();
+    this.plugin.updateModeIcon();
     this.app.workspace.requestSaveLayout();
   }
   /**
@@ -503,7 +503,7 @@ export class StriderView extends FileView {
       this.topMarker.addClass("ps-hidden");
       this.bottomMarker.addClass("ps-hidden");
       this.emptyEl.setText(t("startNotFound", path));
-      this.plugin.updateStatusBar();
+      this.plugin.updateModeIcon();
       return;
     }
     this.startPath = file.path;
@@ -844,7 +844,7 @@ export class StriderView extends FileView {
     if (this.file !== f.file) void loadViewFile(this, f.file).catch((e: unknown) => console.error("[Page Strider] could not set the view's file", e));
     updateLeafHeader(this.leaf);
     viewTitleEl(this)?.setText(this.getDisplayText());
-    this.plugin.updateStatusBar(this);
+    this.plugin.updateModeIcon();
     this.manageRendering();
     this.app.workspace.requestSaveLayout();
   }
@@ -1404,7 +1404,7 @@ export class StriderView extends FileView {
         this.topMarker.addClass("ps-hidden");
         this.bottomMarker.addClass("ps-hidden");
         this.emptyEl.setText(t("noNotes"));
-        this.plugin.updateStatusBar();
+        this.plugin.updateModeIcon();
         return null;
       }
       this.anchor = { frame: anchorFrame, offset: this.frameTop(anchorFrame) };

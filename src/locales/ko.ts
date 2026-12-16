@@ -37,8 +37,6 @@ export const ko: Strings = {
   toggleCrossFolders: "다른 폴더로 이어 읽기 전환",
   continueNextFolder: "다음 폴더로 이어 읽기",
   continuePrevFolder: "이전 폴더로 이어 읽기",
-  statusBar: (name: string, i: number, n: number) => `연속 보기: ${name} (${i}/${n})`,
-  statusBarTitle: (method: string) => `정렬 순서: ${method}`,
   modeOn: "연속 보기: 켜짐 (클릭하여 끄기)",
   modeOff: "연속 보기: 꺼짐 (클릭하여 켜기)",
   setAutoOpenName: "노트를 연속 보기로 열기",

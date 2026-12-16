@@ -38,8 +38,6 @@ export const zh: Strings = {
   toggleCrossFolders: "切换是否继续阅读其他文件夹",
   continueNextFolder: "继续阅读下一个文件夹",
   continuePrevFolder: "继续阅读上一个文件夹",
-  statusBar: (name: string, i: number, n: number) => `连续视图：${name}（${i}/${n}）`,
-  statusBarTitle: (method: string) => `排序方式：${method}`,
   modeOn: "连续视图：已开启（点击关闭）",
   modeOff: "连续视图：已关闭（点击开启）",
   setAutoOpenName: "以连续视图打开笔记",

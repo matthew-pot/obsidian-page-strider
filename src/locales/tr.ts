@@ -38,8 +38,6 @@ export const tr: Strings = {
   toggleCrossFolders: "Diğer klasörlerde devam etmeyi aç/kapat",
   continueNextFolder: "Sonraki klasörde devam et",
   continuePrevFolder: "Önceki klasörde devam et",
-  statusBar: (name: string, i: number, n: number) => `Sürekli: ${name} (${i}/${n})`,
-  statusBarTitle: (method: string) => `Sıralama: ${method}`,
   modeOn: "Sürekli görünüm: açık. Kapatmak için tıklayın.",
   modeOff: "Sürekli görünüm: kapalı. Açmak için tıklayın.",
   setAutoOpenName: "Notları sürekli görünümde aç",

@@ -37,8 +37,6 @@ export const id: Strings = {
   toggleCrossFolders: "Aktifkan atau nonaktifkan lanjut ke folder lain",
   continueNextFolder: "Lanjutkan ke folder berikutnya",
   continuePrevFolder: "Lanjutkan ke folder sebelumnya",
-  statusBar: (name: string, i: number, n: number) => `Bersambung: ${name} (${i}/${n})`,
-  statusBarTitle: (method: string) => `Urutan: ${method}`,
   modeOn: "Tampilan bersambung: aktif. Klik untuk menonaktifkan.",
   modeOff: "Tampilan bersambung: nonaktif. Klik untuk mengaktifkan.",
   setAutoOpenName: "Buka catatan dalam tampilan bersambung",

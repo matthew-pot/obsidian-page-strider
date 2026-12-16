@@ -37,8 +37,6 @@ export const ja: Strings = {
   toggleCrossFolders: "他のフォルダへ続けるかを切り替える",
   continueNextFolder: "次のフォルダへ続ける",
   continuePrevFolder: "前のフォルダへ続ける",
-  statusBar: (name: string, i: number, n: number) => `連続表示：${name}（${i}/${n}）`,
-  statusBarTitle: (method: string) => `並び順：${method}`,
   modeOn: "連続表示：オン（クリックでオフ）",
   modeOff: "連続表示：オフ（クリックでオン）",
   setAutoOpenName: "ノートを開いたら自動で連続表示にする",

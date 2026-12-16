@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.1
+
+- Removed: the text in the status bar with the note's name and its place in the order. The icon shows whether continuous view is on, and each note shows its place next to its title.
+
 ## 1.7.0
 
 - Added: a status bar icon that turns continuous view on and off with one click, without opening another note. It is highlighted while continuous view is on and struck through while it is off. Turning it off switches the open continuous tabs to the normal view, and notes opened afterwards stay in the normal view until you turn it on again (it changes the setting **Open notes in continuous view**). To switch a single tab only, use the page icon at the top right of the tab or the command **Toggle continuous and normal view**, as before.

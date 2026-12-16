@@ -38,8 +38,6 @@ export const de: Strings = {
   toggleCrossFolders: "Weiterlesen in anderen Ordnern umschalten",
   continueNextFolder: "Im nächsten Ordner weiterlesen",
   continuePrevFolder: "Im vorherigen Ordner weiterlesen",
-  statusBar: (name: string, i: number, n: number) => `Fortlaufend: ${name} (${i}/${n})`,
-  statusBarTitle: (method: string) => `Reihenfolge: ${method}`,
   modeOn: "Fortlaufende Ansicht: ein. Zum Ausschalten klicken.",
   modeOff: "Fortlaufende Ansicht: aus. Zum Einschalten klicken.",
   setAutoOpenName: "Notizen in fortlaufender Ansicht öffnen",

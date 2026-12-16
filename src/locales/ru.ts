@@ -39,8 +39,6 @@ export const ru: Strings = {
   toggleCrossFolders: "Переключить чтение в других папках",
   continueNextFolder: "Продолжить в следующей папке",
   continuePrevFolder: "Продолжить в предыдущей папке",
-  statusBar: (name: string, i: number, n: number) => `Непрерывно: ${name} (${i}/${n})`,
-  statusBarTitle: (method: string) => `Порядок: ${method}`,
   modeOn: "Непрерывный вид: включён. Нажмите, чтобы выключить.",
   modeOff: "Непрерывный вид: выключен. Нажмите, чтобы включить.",
   setAutoOpenName: "Открывать заметки в непрерывном виде",

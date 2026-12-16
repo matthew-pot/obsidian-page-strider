@@ -39,8 +39,6 @@ export const fr: Strings = {
   toggleCrossFolders: "Activer ou désactiver la lecture dans les autres dossiers",
   continueNextFolder: "Continuer dans le dossier suivant",
   continuePrevFolder: "Continuer dans le dossier précédent",
-  statusBar: (name: string, i: number, n: number) => `Continu\u202f: ${name} (${i}/${n})`,
-  statusBarTitle: (method: string) => `Ordre\u202f: ${method}`,
   modeOn: "Affichage continu\u202f: activé. Cliquez pour le désactiver.",
   modeOff: "Affichage continu\u202f: désactivé. Cliquez pour l'activer.",
   setAutoOpenName: "Ouvrir les notes en affichage continu",

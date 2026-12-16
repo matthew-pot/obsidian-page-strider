@@ -30,7 +30,6 @@ export default class PageStrider extends Plugin {
   testing = false;
   layoutReady = false;
   declare orderProvider: OrderProvider;
-  statusEl: HTMLElement | null = null;
   /** The status bar icon that shows whether continuous view is on, and turns it on and off. */
   modeEl: HTMLElement | null = null;
   switchingMode = false;
@@ -57,10 +56,8 @@ export default class PageStrider extends Plugin {
     this.registerView(VIEW_TYPE, (leaf) => new StriderView(leaf, this));
     this.registerHoverLinkSource(VIEW_TYPE, { display: "Page Strider", defaultMod: true });
     this.addSettingTab(new StriderSettingTab(this.app, this));
-    this.statusEl = this.addStatusBarItem();
-    this.statusEl.addClass("ps-status");
     this.addModeIcon();
-    this.updateStatusBar();
+    this.updateModeIcon();
     this.normalLeaves = new WeakMap();
     this.convertingLeaves = new WeakSet();
     this.recentlyCreated = new Map();
@@ -133,7 +130,7 @@ export default class PageStrider extends Plugin {
       })
     );
     this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => {
-      this.updateStatusBar();
+      this.updateModeIcon();
       this.checkSortOrder();
       if (this.layoutReady && leaf) this.maybeConvertLeaf(leaf);
     }));
@@ -444,7 +441,7 @@ export default class PageStrider extends Plugin {
       await waitAtMost(this.switchTabs(on), SWITCH_WAIT_MS, (e) => console.error("[Page Strider] could not switch a tab", e));
     } finally {
       this.switchingMode = false;
-      this.updateStatusBar();
+      this.updateModeIcon();
     }
   }
   async switchTabs(on: boolean): Promise<void> {
@@ -526,20 +523,6 @@ export default class PageStrider extends Plugin {
     const on = this.isContinuousOn();
     this.modeEl.toggleClass("is-on", on);
     this.modeEl.setAttrs({ "aria-pressed": String(on), "aria-label": on ? t("modeOn") : t("modeOff") });
-  }
-  updateStatusBar(view?: StriderView): void {
-    this.updateModeIcon();
-    if (!this.statusEl) return;
-    const v = view ?? this.app.workspace.getActiveViewOfType(StriderView);
-    if (!v || !v.current) {
-      this.statusEl.setText("");
-      this.statusEl.toggle(false);
-      return;
-    }
-    const i = v.order.indexOf(v.current.file);
-    this.statusEl.toggle(true);
-    this.statusEl.setText(t("statusBar", v.current.file.basename, i + 1, v.order.length));
-    this.statusEl.setAttr("title", t("statusBarTitle", this.lastOrderMethod));
   }
   log(level: LogLevel, msg: string): void {
     const time = new Date().toLocaleTimeString();

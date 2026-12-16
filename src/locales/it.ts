@@ -38,8 +38,6 @@ export const it: Strings = {
   toggleCrossFolders: "Attiva o disattiva la continuazione nelle altre cartelle",
   continueNextFolder: "Continua nella cartella successiva",
   continuePrevFolder: "Continua nella cartella precedente",
-  statusBar: (name: string, i: number, n: number) => `Continua: ${name} (${i}/${n})`,
-  statusBarTitle: (method: string) => `Ordine: ${method}`,
   modeOn: "Vista continua: attiva. Fai clic per disattivarla.",
   modeOff: "Vista continua: disattivata. Fai clic per attivarla.",
   setAutoOpenName: "Apri le note nella vista continua",
