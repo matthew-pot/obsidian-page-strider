@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.2
+
+- Removed: the buttons that read on into the previous or next folder, shown at a folder's start and end when **Reading range** is set to stop there. To read on in one tab, use **Continue into other folders** in the **More options** menu, or the command **Toggle continuing into other folders**.
+- Fixed: a tab where you switched **Continue into other folders** yourself went back to the **Reading range** setting after you edited a note in it, or turned continuous view off and on. The tab now keeps its choice.
+
 ## 1.7.1
 
 - Removed: the text in the status bar with the note's name and its place in the order. The icon shows whether continuous view is on, and each note shows its place next to its title.

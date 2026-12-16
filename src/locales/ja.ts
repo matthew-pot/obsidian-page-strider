@@ -35,8 +35,6 @@ export const ja: Strings = {
   markerBottom: (where: string) => `${where}の終わり`,
   crossFolders: "他のフォルダへ続ける",
   toggleCrossFolders: "他のフォルダへ続けるかを切り替える",
-  continueNextFolder: "次のフォルダへ続ける",
-  continuePrevFolder: "前のフォルダへ続ける",
   modeOn: "連続表示：オン（クリックでオフ）",
   modeOff: "連続表示：オフ（クリックでオン）",
   setAutoOpenName: "ノートを開いたら自動で連続表示にする",

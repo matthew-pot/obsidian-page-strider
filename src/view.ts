@@ -156,8 +156,6 @@ export class StriderView extends FileView {
   overrideCrossFolders: boolean | null = null;
   startGen = 0;
   scopeFolder: TFolder | null = null;
-  /** Whether notes lie before and after the folder in the vault's order; reset when the order changes. */
-  beyondFolder: { before: boolean; after: boolean } | null = null;
   lastGoodState: { file: string; offset: number } | null = null;
   find: FindState = { query: "", notes: [], noteIdx: 0, matchIdx: 0, gen: 0 };
   findOpen = false;
@@ -175,6 +173,7 @@ export class StriderView extends FileView {
   constructor(leaf: WorkspaceLeaf, plugin: PageStrider) {
     super(leaf);
     this.plugin = plugin;
+    this.overrideCrossFolders = plugin.tabCrossFolders.get(leaf) ?? null;
     // The view follows the note on screen as its file (so Obsidian's panes and commands see it), and it stays open
     // without one (for example while the note on screen is being deleted).
     this.allowNoFile = true;
@@ -191,6 +190,11 @@ export class StriderView extends FileView {
   }
   get effectiveCrossFolders(): boolean {
     return this.overrideCrossFolders !== null ? this.overrideCrossFolders : this.settings.crossFolders;
+  }
+  /** Sets the reading range for this tab, also for when it returns from the normal view. */
+  chooseCrossFolders(cross: boolean): void {
+    this.overrideCrossFolders = cross;
+    this.plugin.tabCrossFolders.set(this.leaf, cross);
   }
   getViewType(): string {
     return VIEW_TYPE;
@@ -223,7 +227,7 @@ export class StriderView extends FileView {
   override async setState(rawState: unknown, result: ViewStateResult): Promise<void> {
     const state = readState(rawState);
     if (typeof state.crossFolders === "boolean") {
-      this.overrideCrossFolders = state.crossFolders;
+      this.chooseCrossFolders(state.crossFolders);
     }
     // FileView makes the starting note the view's file (and records the move in the tab's history).
     const forSuper: Record<string, unknown> = { ...(rawState && typeof rawState === "object" ? rawState : {}) };
@@ -447,7 +451,6 @@ export class StriderView extends FileView {
   setOrder(order: TFile[]): void {
     this.order = order;
     this.orderIndex = new Map(order.map((f, i) => [f, i]));
-    this.beyondFolder = null;
   }
   /**
    * Reads on into the other folders (in file explorer order), or back to the folder of the note on screen.
@@ -455,33 +458,13 @@ export class StriderView extends FileView {
    */
   async setCrossFolders(cross: boolean): Promise<void> {
     if (cross === this.effectiveCrossFolders) return;
-    this.overrideCrossFolders = cross;
+    this.chooseCrossFolders(cross);
     if (!cross) this.scopeFolder = this.current?.file.parent ?? this.frames[0]?.file.parent ?? this.app.vault.getRoot();
     this.updateAllHeaders();
     await this.reorder();
     this.updateMarkers();
     this.plugin.updateModeIcon();
     this.app.workspace.requestSaveLayout();
-  }
-  /**
-   * Whether notes outside the folder come before and after it in the whole vault's order, so that the
-   * folder's start and end can offer to read on. Computed once per order.
-   */
-  notesBeyondFolder(): { before: boolean; after: boolean } {
-    if (this.beyondFolder) return this.beyondFolder;
-    const first = this.order[0];
-    const last = this.order[this.order.length - 1];
-    let res = { before: false, after: false };
-    if (first && last) {
-      try {
-        const all = this.plugin.orderProvider.notes(first, true, this.noteFilter());
-        res = { before: all.indexOf(first) > 0, after: all.lastIndexOf(last) < all.length - 1 && all.includes(last) };
-      } catch {
-        // Without the vault's order, the markers simply offer nothing.
-      }
-    }
-    this.beyondFolder = res;
-    return res;
   }
   async start(path: string, offset = 0, target: Target = {}): Promise<void> {
     this.ensureDom();
@@ -819,19 +802,10 @@ export class StriderView extends FileView {
     const atBottom = !!last && !this.neighbor(last.file, 1);
     const folderPath = first?.file.parent?.path;
     const where = this.effectiveCrossFolders ? t("scopeVault") : t("scopeFolder", folderPath === "/" || !folderPath ? t("vaultRoot") : folderPath);
-    const beyond = !this.effectiveCrossFolders && (atTop || atBottom) ? this.notesBeyondFolder() : { before: false, after: false };
-    this.fillMarker(this.topMarker, atTop ? t("markerTop", where) : "", atTop && beyond.before ? t("continuePrevFolder") : null);
-    this.fillMarker(this.bottomMarker, atBottom ? t("markerBottom", where) : "", atBottom && beyond.after ? t("continueNextFolder") : null);
+    this.topMarker.setText(atTop ? t("markerTop", where) : "");
+    this.bottomMarker.setText(atBottom ? t("markerBottom", where) : "");
     this.topMarker.toggleClass("ps-hidden", !atTop);
     this.bottomMarker.toggleClass("ps-hidden", !atBottom);
-  }
-  /** A start or end marker: its text, and a button to read on into the other folders when there are any. */
-  fillMarker(el: HTMLElement, text: string, continueLabel: string | null): void {
-    el.empty();
-    el.createSpan({ text });
-    if (!continueLabel) return;
-    const b = el.createEl("button", { cls: "ps-marker-continue", text: continueLabel });
-    b.addEventListener("click", () => void this.setCrossFolders(true));
   }
   // ---------- Current note, unrendering and trimming ----------
   updateCurrent(force = false): void {

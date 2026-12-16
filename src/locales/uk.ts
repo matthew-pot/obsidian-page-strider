@@ -37,8 +37,6 @@ export const uk: Strings = {
   markerBottom: (where: string) => `Кінець ${where}`,
   crossFolders: "Продовжувати в інших папках",
   toggleCrossFolders: "Перемкнути читання в інших папках",
-  continueNextFolder: "Продовжити в наступній папці",
-  continuePrevFolder: "Продовжити в попередній папці",
   modeOn: "Безперервний перегляд: увімкнено. Натисніть, щоб вимкнути.",
   modeOff: "Безперервний перегляд: вимкнено. Натисніть, щоб увімкнути.",
   setAutoOpenName: "Відкривати нотатки в безперервному перегляді",

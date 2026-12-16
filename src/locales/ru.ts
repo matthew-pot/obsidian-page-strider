@@ -37,8 +37,6 @@ export const ru: Strings = {
   markerBottom: (where: string) => `Конец ${where}`,
   crossFolders: "Продолжать в других папках",
   toggleCrossFolders: "Переключить чтение в других папках",
-  continueNextFolder: "Продолжить в следующей папке",
-  continuePrevFolder: "Продолжить в предыдущей папке",
   modeOn: "Непрерывный вид: включён. Нажмите, чтобы выключить.",
   modeOff: "Непрерывный вид: выключен. Нажмите, чтобы включить.",
   setAutoOpenName: "Открывать заметки в непрерывном виде",

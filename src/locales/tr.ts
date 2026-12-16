@@ -36,8 +36,6 @@ export const tr: Strings = {
   markerBottom: (where: string) => `${where} sonu`,
   crossFolders: "Diğer klasörlerde devam et",
   toggleCrossFolders: "Diğer klasörlerde devam etmeyi aç/kapat",
-  continueNextFolder: "Sonraki klasörde devam et",
-  continuePrevFolder: "Önceki klasörde devam et",
   modeOn: "Sürekli görünüm: açık. Kapatmak için tıklayın.",
   modeOff: "Sürekli görünüm: kapalı. Açmak için tıklayın.",
   setAutoOpenName: "Notları sürekli görünümde aç",

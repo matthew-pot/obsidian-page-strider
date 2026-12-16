@@ -35,8 +35,6 @@ export const vi: Strings = {
   markerBottom: (where: string) => `Cuối ${where}`,
   crossFolders: "Tiếp tục sang các thư mục khác",
   toggleCrossFolders: "Bật/tắt tiếp tục sang các thư mục khác",
-  continueNextFolder: "Tiếp tục sang thư mục tiếp theo",
-  continuePrevFolder: "Tiếp tục sang thư mục trước",
   modeOn: "Chế độ xem liên tục: đang bật. Nhấp để tắt.",
   modeOff: "Chế độ xem liên tục: đang tắt. Nhấp để bật.",
   setAutoOpenName: "Mở ghi chú ở chế độ xem liên tục",

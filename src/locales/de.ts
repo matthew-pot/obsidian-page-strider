@@ -36,8 +36,6 @@ export const de: Strings = {
   markerBottom: (where: string) => `Ende ${where}`,
   crossFolders: "In anderen Ordnern weiterlesen",
   toggleCrossFolders: "Weiterlesen in anderen Ordnern umschalten",
-  continueNextFolder: "Im nächsten Ordner weiterlesen",
-  continuePrevFolder: "Im vorherigen Ordner weiterlesen",
   modeOn: "Fortlaufende Ansicht: ein. Zum Ausschalten klicken.",
   modeOff: "Fortlaufende Ansicht: aus. Zum Einschalten klicken.",
   setAutoOpenName: "Notizen in fortlaufender Ansicht öffnen",

@@ -36,8 +36,6 @@ export const it: Strings = {
   markerBottom: (where: string) => `Fine ${where}`,
   crossFolders: "Continua nelle altre cartelle",
   toggleCrossFolders: "Attiva o disattiva la continuazione nelle altre cartelle",
-  continueNextFolder: "Continua nella cartella successiva",
-  continuePrevFolder: "Continua nella cartella precedente",
   modeOn: "Vista continua: attiva. Fai clic per disattivarla.",
   modeOff: "Vista continua: disattivata. Fai clic per attivarla.",
   setAutoOpenName: "Apri le note nella vista continua",

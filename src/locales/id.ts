@@ -35,8 +35,6 @@ export const id: Strings = {
   markerBottom: (where: string) => `Akhir ${where}`,
   crossFolders: "Lanjutkan ke folder lain",
   toggleCrossFolders: "Aktifkan atau nonaktifkan lanjut ke folder lain",
-  continueNextFolder: "Lanjutkan ke folder berikutnya",
-  continuePrevFolder: "Lanjutkan ke folder sebelumnya",
   modeOn: "Tampilan bersambung: aktif. Klik untuk menonaktifkan.",
   modeOff: "Tampilan bersambung: nonaktif. Klik untuk mengaktifkan.",
   setAutoOpenName: "Buka catatan dalam tampilan bersambung",

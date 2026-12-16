@@ -37,8 +37,6 @@ export const fr: Strings = {
   markerBottom: (where: string) => `Fin ${where}`,
   crossFolders: "Continuer dans les autres dossiers",
   toggleCrossFolders: "Activer ou désactiver la lecture dans les autres dossiers",
-  continueNextFolder: "Continuer dans le dossier suivant",
-  continuePrevFolder: "Continuer dans le dossier précédent",
   modeOn: "Affichage continu\u202f: activé. Cliquez pour le désactiver.",
   modeOff: "Affichage continu\u202f: désactivé. Cliquez pour l'activer.",
   setAutoOpenName: "Ouvrir les notes en affichage continu",

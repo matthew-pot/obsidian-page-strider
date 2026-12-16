@@ -34,8 +34,6 @@ export const en = {
   markerBottom: (where: string) => `End of the ${where}`,
   crossFolders: "Continue into other folders",
   toggleCrossFolders: "Toggle continuing into other folders",
-  continueNextFolder: "Continue into the next folder",
-  continuePrevFolder: "Continue into the previous folder",
   modeOn: "Continuous view: on. Click to turn it off.",
   modeOff: "Continuous view: off. Click to turn it on.",
   setAutoOpenName: "Open notes in continuous view",

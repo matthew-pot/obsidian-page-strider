@@ -36,8 +36,6 @@ export const zhTW: Strings = {
   markerBottom: (where: string) => `${where}的結尾`,
   crossFolders: "繼續閱讀其他資料夾",
   toggleCrossFolders: "切換是否繼續閱讀其他資料夾",
-  continueNextFolder: "繼續閱讀下一個資料夾",
-  continuePrevFolder: "繼續閱讀上一個資料夾",
   modeOn: "連續檢視：已開啟（按一下即可關閉）",
   modeOff: "連續檢視：已關閉（按一下即可開啟）",
   setAutoOpenName: "以連續檢視開啟筆記",

@@ -35,8 +35,6 @@ export const ko: Strings = {
   markerBottom: (where: string) => `${where}의 끝`,
   crossFolders: "다른 폴더로 이어 읽기",
   toggleCrossFolders: "다른 폴더로 이어 읽기 전환",
-  continueNextFolder: "다음 폴더로 이어 읽기",
-  continuePrevFolder: "이전 폴더로 이어 읽기",
   modeOn: "연속 보기: 켜짐 (클릭하여 끄기)",
   modeOff: "연속 보기: 꺼짐 (클릭하여 켜기)",
   setAutoOpenName: "노트를 연속 보기로 열기",

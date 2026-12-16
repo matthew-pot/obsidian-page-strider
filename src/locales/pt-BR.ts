@@ -36,8 +36,6 @@ export const ptBR: Strings = {
   markerBottom: (where: string) => `Fim ${where}`,
   crossFolders: "Continuar em outras pastas",
   toggleCrossFolders: "Ativar ou desativar continuar em outras pastas",
-  continueNextFolder: "Continuar na próxima pasta",
-  continuePrevFolder: "Continuar na pasta anterior",
   modeOn: "Visualização contínua: ativada. Clique para desativar.",
   modeOff: "Visualização contínua: desativada. Clique para ativar.",
   setAutoOpenName: "Abrir notas na visualização contínua",

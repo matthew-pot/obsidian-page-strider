@@ -34,6 +34,11 @@ export default class PageStrider extends Plugin {
   modeEl: HTMLElement | null = null;
   switchingMode = false;
   normalLeaves = new WeakMap<WorkspaceLeaf, TFile>();
+  /**
+   * The reading range chosen for a tab ("Continue into other folders"). Kept with the tab, since its continuous view
+   * is closed while the tab shows the normal view (to edit a note, or with continuous view off).
+   */
+  tabCrossFolders = new WeakMap<WorkspaceLeaf, boolean>();
   convertingLeaves = new WeakSet<WorkspaceLeaf>();
   recentlyCreated = new Map<TFile, number>();
   leafUnpatch: (() => void) | null = null;

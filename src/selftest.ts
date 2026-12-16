@@ -240,6 +240,7 @@ ${paragraphs(i)}
       } else {
         await wait(500);
         plugin.isContinuousOn() ? pass("Status bar: the icon shows continuous view as on again") : fail("Status bar: the icon shows continuous view as off in continuous view");
+        !back.effectiveCrossFolders ? pass("Back: the tab kept its reading range (this folder only)") : fail("Back: the tab's reading range was lost");
         const p3 = back.frames.find((f) => f.file === f13.file)?.body.querySelectorAll("p");
         const target = p3 ? Array.from(p3).find((p) => p.textContent?.startsWith("Paragraph 3 of Note 13.")) : undefined;
         const sc = back.scroller.getBoundingClientRect();
