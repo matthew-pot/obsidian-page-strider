@@ -1,6 +1,6 @@
 import {
   Component, FileView, Keymap, MarkdownRenderer, Menu, Notice, PaneType, Platform, Scope, TAbstractFile, TFile, TFolder,
-  ViewStateResult, WorkspaceLeaf, debounce, normalizePath, parseYaml, setIcon,
+  ViewStateResult, WorkspaceLeaf, debounce, normalizePath, parseYaml, requireApiVersion, setIcon,
 } from "obsidian";
 import { t } from "./i18n";
 import {
@@ -423,14 +423,19 @@ export class StriderView extends FileView {
     const file = this.current?.file;
     if (file) this.addFileItems(menu, file, source);
   }
-  /** Rename and delete, then the items Obsidian and other plugins add to a file's menu. */
+  /**
+   * The items Obsidian and other plugins add to a file's menu. Obsidian adds rename and delete itself since 1.16.2;
+   * for earlier versions they are added here.
+   */
   addFileItems(menu: Menu, file: TFile, source: string): void {
-    menu.addItem((i) => i.setSection("action").setTitle(t("menuRename")).setIcon("pencil").onClick(() => {
-      if (!promptForFileRename(this.app, file)) void this.openInTab(file, "tab");
-    }));
-    menu.addItem((i) => i.setSection("danger").setTitle(t("menuDelete")).setIcon("trash-2").setWarning(true).onClick(() => {
-      void this.app.fileManager.promptForDeletion(file);
-    }));
+    if (!requireApiVersion("1.16.2")) {
+      menu.addItem((i) => i.setSection("action").setTitle(t("menuRename")).setIcon("pencil").onClick(() => {
+        if (!promptForFileRename(this.app, file)) void this.openInTab(file, "tab");
+      }));
+      menu.addItem((i) => i.setSection("danger").setTitle(t("menuDelete")).setIcon("trash-2").setWarning(true).onClick(() => {
+        void this.app.fileManager.promptForDeletion(file);
+      }));
+    }
     this.app.workspace.trigger("file-menu", menu, file, source, this.leaf);
   }
   computeOrder(startFile: OrderBase): TFile[] {

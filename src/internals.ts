@@ -122,14 +122,16 @@ export function startFileDrag(app: App, evt: DragEvent, file: TFile): boolean {
   }
 }
 
-/** True for a DOM node of any window (each pop-out window has its own Node class). */
-export function isNode(target: EventTarget | null | undefined): target is Node {
-  return !!target && typeof (target as Partial<Node>).instanceOf === "function" && (target as Node).instanceOf(Node);
-}
-
-/** True for a DOM element of any window. */
+/**
+ * True for a DOM element of any window. Since Obsidian 1.16, `instanceof` matches the elements of pop-out windows
+ * too. Before, each pop-out window had its own Element class, which only Obsidian's instanceOf() (now deprecated)
+ * saw through.
+ */
 export function isElement(target: EventTarget | null | undefined): target is Element {
-  return isNode(target) && target.instanceOf(Element);
+  if (!target) return false;
+  if (target instanceof Element) return true;
+  const old = target as unknown as { instanceOf?: (type: unknown) => boolean };
+  return typeof old.instanceOf === "function" && old.instanceOf(Element);
 }
 
 /** A readable message for a thrown value or a logged argument. */

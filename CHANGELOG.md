@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.3
+
+- Fixed: with Obsidian 1.16.2 or later, **Rename** and **Delete** appeared twice in the menu of a note title and in the view's **More options** menu. Obsidian now adds them itself; with earlier versions Page Strider still does.
+- Changed: `instanceOf()`, deprecated in Obsidian 1.16, is only used with earlier versions, where pop-out windows need it.
+
 ## 1.7.2
 
 - Removed: the buttons that read on into the previous or next folder, shown at a folder's start and end when **Reading range** is set to stop there. To read on in one tab, use **Continue into other folders** in the **More options** menu, or the command **Toggle continuing into other folders**.

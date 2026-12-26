@@ -1,6 +1,6 @@
 {
   "name": "page-strider",
-  "version": "1.7.2",
+  "version": "1.7.3",
   "description": "Continuous reading view for Obsidian: neighboring notes load as you scroll, and any note can be edited in place.",
   "main": "main.js",
   "private": true,
@@ -19,13 +19,13 @@
   "author": "Matthew",
   "license": "MIT",
   "devDependencies": {
+    "@types/node": "^22.0.0",
     "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
     "eslint-plugin-obsidianmd": "^0.6.0",
-    "obsidian": "^1.14.4",
+    "obsidian": "^1.16.0",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.74.0",
-    "@types/node": "^22.0.0"
+    "typescript-eslint": "^8.74.0"
   },
   "dependencies": {
     "monkey-around": "^3.0.0"
