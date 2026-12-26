@@ -15,6 +15,8 @@ import {
 } from "./text";
 
 export const VIEW_TYPE = "page-strider";
+/** The source given to "file-menu" for the menu of a note title. */
+export const TITLE_MENU_SOURCE = "page-strider-title";
 
 /**
  * Notes kept in the page (rendered or as placeholders) beyond the rendered ones, on each side. Farther notes are
@@ -1015,7 +1017,7 @@ export class StriderView extends FileView {
       menu.addItem((i) => i.setSection("open").setTitle(t("menuOpenToRight")).setIcon("separator-vertical").onClick(() => void this.openInTab(file, "split")));
     }
     menu.addItem((i) => i.setSection("open").setTitle(t("menuOpenFromNote")).setIcon("scroll-text").onClick(() => void this.plugin.openView(file)));
-    this.addFileItems(menu, file, "page-strider-title");
+    this.addFileItems(menu, file, TITLE_MENU_SOURCE);
     menu.showAtMouseEvent(evt);
   }
   /** Dragging a title drags the note, as from the file explorer (drop it into a note for a link, or onto a tab). */

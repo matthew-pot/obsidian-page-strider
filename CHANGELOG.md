@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.4
+
+- Fixed: the item that starts continuous view from a note appeared twice in the menu of a note title.
+
 ## 1.7.3
 
 - Fixed: with Obsidian 1.16.2 or later, **Rename** and **Delete** appeared twice in the menu of a note title and in the view's **More options** menu. Obsidian now adds them itself; with earlier versions Page Strider still does.

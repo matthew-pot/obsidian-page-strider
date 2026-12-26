@@ -1,6 +1,6 @@
 import { FileView, MarkdownView, Notice, OpenViewState, Platform, Plugin, TFile, TFolder, WorkspaceLeaf, apiVersion, debounce, setIcon } from "obsidian";
 import { around } from "monkey-around";
-import { VIEW_TYPE, StriderState, StriderView, lineFromEphemeral } from "./view";
+import { TITLE_MENU_SOURCE, VIEW_TYPE, StriderState, StriderView, lineFromEphemeral } from "./view";
 import { OrderProvider } from "./order";
 import { DEFAULT_SETTINGS, SETTINGS_VERSION, StriderSettingTab, StriderSettings, mergeSettings } from "./settings";
 import { runSelfTest } from "./selftest";
@@ -124,12 +124,13 @@ export default class PageStrider extends Plugin {
     this.addCommand({ id: "self-test", name: t("runSelfTest"), callback: () => void this.runSelfTest() });
     this.addCommand({ id: "copy-report", name: t("copyReport"), callback: () => void this.copyReport() });
     this.registerEvent(
-      this.app.workspace.on("file-menu", (menu, file) => {
+      this.app.workspace.on("file-menu", (menu, file, source) => {
         if (file instanceof TFolder) {
           const first = this.orderProvider.notes({ parent: file }, false, this.noteFilter())[0];
           if (!first) return;
           menu.addItem((i) => i.setTitle(t("menuOpenFolder")).setIcon("scroll-text").onClick(() => void this.openView(first)));
-        } else if (file instanceof TFile && file.extension === "md") {
+        } else if (file instanceof TFile && file.extension === "md" && source !== TITLE_MENU_SOURCE) {
+          // The menu of a note title has this item already, next to the other ways to open the note.
           menu.addItem((i) => i.setTitle(t("menuOpenFromNote")).setIcon("scroll-text").onClick(() => void this.openView(file)));
         }
       })
